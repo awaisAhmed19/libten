@@ -17,11 +17,18 @@ RangeStatus T_checked_add_size(size_t a, size_t b, size_t *out) {
   return RNG_OK;
 }
 RangeStatus T_checked_mul_size(size_t a, size_t b, size_t *out) {
-  if (out == NULL)
+  if (out == NULL) {
     return RNG_INVALID_ARG;
+  }
 
-  if (a > SIZE_MAX / b)
+  if (b == 0) {
+    *out = 0;
+    return RNG_OK;
+  }
+
+  if (a > SIZE_MAX / b) {
     return RNG_OVERFLOW;
+  }
 
   *out = a * b;
   return RNG_OK;

@@ -196,6 +196,7 @@ if(BUILD_TESTING)
   ten_add_test(tensor tensor_test.c)
   ten_add_test(checked tensor_checked_test.c)
   ten_add_test(views tensor_views_test.c)
+  ten_add_test(ops_boundary tensor_type_checked_test.c)
 
   # * The checked test directly uses the CUDA runtime when CUDA is enabled -
 
