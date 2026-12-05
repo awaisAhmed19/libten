@@ -8,9 +8,6 @@
 #include <string.h>
 
 #include "./tensor_checker.h"
-
-static Device cpu_device(void) { return (Device){.devtype = CPU, .id = 0}; }
-
 #define CPU_DEVICE ((Device){.devtype = CPU, .id = 0})
 /*
  * 1. Normal contiguous tensor

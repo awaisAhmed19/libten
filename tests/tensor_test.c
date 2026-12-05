@@ -34,8 +34,6 @@ size_t get_dtype_size(DataType dtype) {
 
 #define CPU_DEVICE ((Device){.devtype = CPU, .id = 0})
 
-static Device cpu_device(void) { return (Device){.devtype = CPU, .id = 0}; }
-
 static int test_constructs_and_copies_data(void) {
   const i64 shape[] = {2, 3};
   float input[] = {1, 2, 3, 4, 5, 6};

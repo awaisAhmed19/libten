@@ -9,3 +9,10 @@
 - `STRUCTURE.md`: directory and file-by-file responsibilities.
 
 Keep these docs synchronized: decisions in `DECISIONS.md`, architecture in `DESIGN.md`, math contracts in `MATHEMATICS.md`, progress in `BACKLOG.md`, and file ownership in `STRUCTURE.md`. These documents describe intended design, not necessarily already-implemented behavior.
+
+Ticket Action
+AT03 Close after defining CUDA runtime-unavailable behaviour
+AT04 Close
+AT06 Close after synchronising the decision document
+AT07 Keep open — minimal backend operation seam
+T09 Start elementwise CPU and CUDA operations

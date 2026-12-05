@@ -32,15 +32,10 @@ Ten_Status cuda_deallocate(void **ptr) {
 
   cudaError_t err = cudaFree(*ptr);
 
-  if (err != cudaSuccess) {
-    enum Ten_StatusType code =
-        (err == cudaErrorMemoryAllocation) ? TT_ERR_NO_MEMORY : TT_ERR_CUDA;
-
-    return status_error(code, cudaGetErrorString(err));
-  }
+  if (err != cudaSuccess)
+    return status_error(TT_ERR_CUDA, cudaGetErrorString(err));
 
   *ptr = NULL;
-
   return status_ok();
 }
 
@@ -78,11 +73,8 @@ Ten_Status cuda_copy(void *dst, const void *src, size_t n_bytes,
 
   cudaError_t err = cudaMemcpy(dst, src, n_bytes, cuda_kind);
 
-  if (err != cudaSuccess) {
-    enum Ten_StatusType code =
-        (err == cudaErrorMemoryAllocation) ? TT_ERR_NO_MEMORY : TT_ERR_CUDA;
+  if (err != cudaSuccess)
+    return status_error(TT_ERR_CUDA, cudaGetErrorString(err));
 
-    return status_error(code, cudaGetErrorString(err));
-  }
   return status_ok();
 }

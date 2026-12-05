@@ -473,6 +473,7 @@ void T_storage_release(TensorStorage **storage) {
 
 Ten_Status T_validate_new_tensor(const Tensor *t, DataType dtype,
                                  const i64 *shape, i32 rank, Device dev) {
+  Ten_Status status;
   if (t == NULL)
     return (Ten_Status){TT_ERR_INVALID_ARG, "tensor is NULL"};
 
@@ -482,15 +483,16 @@ Ten_Status T_validate_new_tensor(const Tensor *t, DataType dtype,
                         "destination tensor is not empty");
 
   if (!T_is_ranks_valid(rank) || !T_is_shape_input_valid(shape, rank))
-    return (Ten_Status){TT_ERR_INVALID_ARG, "invalid rank or shape"};
+    return status_error(TT_ERR_INVALID_ARG, "invalid rank or shape");
 
   if (T_get_dtype_size(dtype) == 0)
-    return (Ten_Status){TT_ERR_DTYPE_UNSUPPORTED, "unsupported dtype"};
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported dtype");
 
-  if (T_validate_device(dev).stype != TT_OK) {
-    return (Ten_Status){TT_ERR_UNSUPPORTED, "unsupported device type"};
-  }
-  return (Ten_Status){TT_OK, "success"};
+  status = T_validate_device(dev);
+  if (status.stype != TT_OK)
+    return status;
+
+  return status_ok();
 }
 
 Ten_Status T_data(const Tensor *src, void **data) {
@@ -504,6 +506,21 @@ Ten_Status T_data(const Tensor *src, void **data) {
 
   if (src->storage == NULL)
     return status_error(TT_ERR_INVALID_STATE, "tensor storage is NULL");
+
+  Ten_Status status = T_is_host_accessible(src->storage->device);
+
+  if (status.stype != TT_OK)
+    return status;
+
+  if (src->offset < 0)
+    return status_error(TT_ERR_INVALID_ARG, "tensor offset is negative");
+
+  if (!T_validate_tensor_bounds(src))
+    return status_error(TT_ERR_INVALID_STATE,
+                        "tensor metadata exceeds storage bounds");
+
+  if (src->num_el > 0 && src->storage->data == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "tensor storage data is NULL");
 
   size_t dtype_size = T_get_dtype_size(src->storage->dtype);
 
@@ -534,9 +551,10 @@ Ten_Status T_const_data(const Tensor *src, const void **data) {
   if (src->storage == NULL)
     return status_error(TT_ERR_INVALID_STATE, "tensor storage is NULL");
 
-  if (T_is_host_accessible(src->storage->device).stype != TT_OK)
-    return status_error(TT_ERR_DEVICE_MISMATCH,
-                        "tensor data is not host accessible");
+  Ten_Status status = T_is_host_accessible(src->storage->device);
+
+  if (status.stype != TT_OK)
+    return status;
 
   if (src->offset < 0)
     return status_error(TT_ERR_INVALID_ARG, "tensor offset is negative");

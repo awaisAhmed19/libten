@@ -57,12 +57,12 @@ extern "C" Ten_Status cuda_storage_fill(void *data, const void *host_scalar,
   cudaError_t err = cudaGetLastError();
 
   if (err != cudaSuccess)
-    return status_error(TT_ERR_INTERNAL, cudaGetErrorString(err));
+    return status_error(TT_ERR_CUDA, cudaGetErrorString(err));
 
   err = cudaDeviceSynchronize();
 
   if (err != cudaSuccess)
-    return status_error(TT_ERR_INTERNAL, cudaGetErrorString(err));
+    return status_error(TT_ERR_CUDA, cudaGetErrorString(err));
 
   return status_ok();
 }

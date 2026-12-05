@@ -99,17 +99,16 @@ static void reset_injection(void) {
   copy_calls = 0;
 }
 
-static Device cpu_device(void) { return (Device){.devtype = CPU, .id = 0}; }
-
 #ifdef TEN_TEST_CUDA_ONLY
 static Device cuda_device(void) { return (Device){.devtype = CUDA, .id = 0}; }
 #endif
 
-static int tensor_is_empty(const Tensor *tensor) {
-  return tensor != NULL && tensor->storage == NULL && tensor->shape == NULL &&
-         tensor->strides == NULL && tensor->rank == 0 && tensor->offset == 0 &&
-         tensor->num_el == 0;
-}
+// static int tensor_is_empty(const Tensor *tensor) {
+//   return tensor != NULL && tensor->storage == NULL && tensor->shape == NULL
+//   &&
+//          tensor->strides == NULL && tensor->rank == 0 && tensor->offset == 0
+//          && tensor->num_el == 0;
+// }
 
 #ifndef TEN_TEST_CUDA_ONLY
 static int check_no_live_allocations(void) {

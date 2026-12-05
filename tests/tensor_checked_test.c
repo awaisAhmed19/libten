@@ -78,13 +78,6 @@ size_t get_dtype_size(DataType dtype) {
   }
 }
 
-static Device cpu_device(void) { return (Device){.devtype = CPU, .id = 0}; }
-
-static int tensor_is_empty(const Tensor *t) {
-  return t != NULL && t->storage == NULL && t->shape == NULL &&
-         t->strides == NULL && t->rank == 0 && t->offset == 0 && t->num_el == 0;
-}
-
 /*  */
 /* Arithmetic tests                                           */
 /*  */

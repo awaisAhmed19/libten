@@ -17,13 +17,6 @@
 
 #include "./tensor_checker.h"
 
-static Device cpu_device(void) { return (Device){.devtype = CPU, .id = 0}; }
-
-static int tensor_is_empty(const Tensor *t) {
-  return t != NULL && t->storage == NULL && t->shape == NULL &&
-         t->strides == NULL && t->rank == 0 && t->offset == 0 && t->num_el == 0;
-}
-
 static int test_rejects_null_output(void) {
   const i64 shape[] = {2};
   Tensor t = {0};
