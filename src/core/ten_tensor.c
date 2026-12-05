@@ -346,11 +346,11 @@ Ten_Status storage_copy(void *dst, Device dst_device, const void *src,
     return status_error(TT_ERR_UNSUPPORTED,
                         "memory copy backend is unavailable");
 
-  if (backend->memory.copy == NULL)
+  if (backend->ops.copy == NULL)
     return status_error(TT_ERR_INVALID_STATE,
                         "backend memory copy function is missing");
 
-  return backend->memory.copy(dst, src, n_bytes, kind);
+  return backend->ops.copy(dst, src, n_bytes, kind);
 }
 
 Ten_Status storage_copy_from_host(void *dst, Device dst_device, const void *src,

@@ -12,13 +12,14 @@ typedef enum {
 typedef struct {
   Ten_Status (*allocate)(void **ptr, size_t n_bytes);
   Ten_Status (*deallocate)(void **ptr);
-  Ten_Status (*copy)(void *dst, const void *src, size_t n_bytes,
-                     Ten_CopyKind kind);
+
 } Ten_MemoryBackend;
 
 typedef struct {
   Ten_Status (*fill)(void *dst, const void *host_scalar, DataType dtype,
                      size_t numel);
+  Ten_Status (*copy)(void *dst, const void *src, size_t n_bytes,
+                     Ten_CopyKind kind);
 } Ten_OpsBackend;
 
 typedef struct {

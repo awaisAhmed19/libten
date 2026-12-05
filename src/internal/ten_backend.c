@@ -12,11 +12,12 @@ static const Ten_Backend cpu_backend = {
         {
             .allocate = cpu_allocate,
             .deallocate = cpu_deallocate,
-            .copy = cpu_copy,
+
         },
     .ops =
         {
             .fill = cpu_storage_fill,
+            .copy = cpu_copy,
         },
 };
 

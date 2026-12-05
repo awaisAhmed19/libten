@@ -77,11 +77,11 @@ static const Ten_Backend test_cpu_backend = {
         {
             .allocate = test_allocate,
             .deallocate = test_deallocate,
-            .copy = test_copy,
         },
     .ops =
         {
             .fill = cpu_storage_fill,
+            .copy = test_copy,
         },
 };
 

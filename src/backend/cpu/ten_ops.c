@@ -27,3 +27,19 @@ Ten_Status cpu_storage_fill(void *data, const void *host_scalar, DataType dtype,
 
   return status_ok();
 }
+Ten_Status cpu_copy(void *dst, const void *src, size_t n_bytes,
+                    Ten_CopyKind kind) {
+  if (n_bytes == 0)
+    return status_ok();
+
+  if (kind != TEN_COPY_HOST_TO_HOST)
+    return status_error(TT_ERR_INVALID_ARG,
+                        "CPU backend only supports host-to-host copying");
+
+  if (dst == NULL || src == NULL)
+    return status_error(TT_ERR_INVALID_ARG,
+                        "Source or destination pointer is NULL");
+
+  memcpy(dst, src, n_bytes);
+  return status_ok();
+}

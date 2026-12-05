@@ -3,6 +3,8 @@
 #include <string.h>
 
 #include "backend/cuda/ten_memory.h"
+#include "backend/cuda/ten_ops.h"
+
 #include "cuda_test_common.h"
 
 int main(void) {
@@ -11,8 +13,7 @@ int main(void) {
     return device_status;
 
   int result = 0;
-  const float source[] = {1.25f, -2.0f, 3.5f, 4.75f,
-                          0.0f,  9.0f,  -1.5f, 8.25f};
+  const float source[] = {1.25f, -2.0f, 3.5f, 4.75f, 0.0f, 9.0f, -1.5f, 8.25f};
   const size_t n_bytes = sizeof(source);
 
   float host_result[sizeof(source) / sizeof(source[0])] = {0};
@@ -40,8 +41,7 @@ int main(void) {
 
   /* Device -> Device */
   CUDA_TEST_STATUS(
-      cuda_copy(device_b, device_a, n_bytes, TEN_COPY_DEVICE_TO_DEVICE),
-      TT_OK);
+      cuda_copy(device_b, device_a, n_bytes, TEN_COPY_DEVICE_TO_DEVICE), TT_OK);
 
   CUDA_TEST_STATUS(
       cuda_copy(host_result_d2d, device_b, n_bytes, TEN_COPY_DEVICE_TO_HOST),
@@ -49,8 +49,8 @@ int main(void) {
   CUDA_TEST_CHECK(memcmp(source, host_result_d2d, n_bytes) == 0);
 
   /* Host -> Host is also supported by the CUDA memory backend. */
-  CUDA_TEST_STATUS(
-      cuda_copy(host_copy, source, n_bytes, TEN_COPY_HOST_TO_HOST), TT_OK);
+  CUDA_TEST_STATUS(cuda_copy(host_copy, source, n_bytes, TEN_COPY_HOST_TO_HOST),
+                   TT_OK);
   CUDA_TEST_CHECK(memcmp(source, host_copy, n_bytes) == 0);
 
   /* Invalid direction and non-zero-byte NULL pointers must be rejected. */
