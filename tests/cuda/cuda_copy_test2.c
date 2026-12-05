@@ -14,6 +14,7 @@
 #include "backend/cpu/ten_ops.h"
 #ifdef TEN_TEST_HAS_CUDA
 #include "backend/cuda/ten_memory.h"
+#include "backend/cuda/ten_ops.h"
 #endif
 #include "internal/ten_backend.h"
 #include "ten/ten_status.h"
@@ -100,7 +101,6 @@ static void reset_injection(void) {
 }
 
 #ifdef TEN_TEST_CUDA_ONLY
-static Device cuda_device(void) { return (Device){.devtype = CUDA, .id = 0}; }
 #endif
 
 // static int tensor_is_empty(const Tensor *tensor) {
