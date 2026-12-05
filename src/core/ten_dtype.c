@@ -97,5 +97,58 @@ Ten_Status T_get_implied_dtype(const enum DataType a, const enum DataType b,
   return (Ten_Status){.stype = TT_OK, .msg = ""};
 }
 
+TypedPointer T_get_dtype_pointer(DataType dtype, void *data) {
+  TypedPointer ptr = {0};
+
+  if (!T_is_dtype_valid(dtype))
+    return ptr;
+
+  switch (dtype) {
+  case I8:
+    ptr.i8 = (int8_t *)data;
+    break;
+
+  case I16:
+    ptr.i16 = (int16_t *)data;
+    break;
+
+  case I32:
+    ptr.i32 = (int32_t *)data;
+    break;
+
+  case I64:
+    ptr.i64 = (int64_t *)data;
+    break;
+
+  case U8:
+    ptr.u8 = (uint8_t *)data;
+    break;
+
+  case U16:
+    ptr.u16 = (uint16_t *)data;
+    break;
+
+  case U32:
+    ptr.u32 = (uint32_t *)data;
+    break;
+
+  case U64:
+    ptr.u64 = (uint64_t *)data;
+    break;
+
+  case F32:
+    ptr.f32 = (float *)data;
+    break;
+
+  case F64:
+    ptr.f64 = (double *)data;
+    break;
+
+  default:
+    return (TypedPointer){0};
+  }
+
+  return ptr;
+}
 // TODO:to make a dtype overflow checker
 // wrapper for uint*_t

@@ -473,113 +473,171 @@ void T_storage_release(TensorStorage **storage) {
 
 Ten_Status T_validate_new_tensor(const Tensor *t, DataType dtype,
                                  const i64 *shape, i32 rank, Device dev) {
-  Ten_Status status;
   if (t == NULL)
-    return (Ten_Status){TT_ERR_INVALID_ARG, "tensor is NULL"};
+    return status_error(TT_ERR_INVALID_ARG, "tensor is NULL");
 
+  /* Destination must be uninitialized. */
   if (t->storage != NULL || t->shape != NULL || t->strides != NULL ||
       t->rank != 0 || t->offset != 0 || t->num_el != 0)
     return status_error(TT_ERR_INVALID_STATE,
                         "destination tensor is not empty");
 
-  if (!T_is_ranks_valid(rank) || !T_is_shape_input_valid(shape, rank))
-    return status_error(TT_ERR_INVALID_ARG, "invalid rank or shape");
+  /* Validate requested tensor metadata. */
+  if (!T_is_ranks_valid(rank))
+    return status_error(TT_ERR_INVALID_ARG, "invalid tensor rank");
+
+  if (!T_is_shape_input_valid(shape, rank))
+    return status_error(TT_ERR_INVALID_ARG, "invalid tensor shape");
+
+  /* Validate dtype. */
+  if (!T_is_dtype_valid(dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported tensor dtype");
 
   if (T_get_dtype_size(dtype) == 0)
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported dtype");
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported tensor dtype");
 
-  status = T_validate_device(dev);
+  /* Validate target device. */
+  Ten_Status status = T_validate_device(dev);
   if (status.stype != TT_OK)
     return status;
+
+  return status_ok();
+}
+Ten_Status T_validate_tensor(const Tensor *t) {
+  if (t == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "tensor pointer is NULL");
+
+  /* A tensor must own a valid storage reference. */
+  if (t->storage == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "tensor storage is NULL");
+
+  if (t->storage->ref_count == 0)
+    return status_error(TT_ERR_INVALID_STATE,
+                        "tensor storage reference count is zero");
+
+  /* Validate rank and metadata pointers. */
+  if (!T_is_ranks_valid(t->rank))
+    return status_error(TT_ERR_INVALID_STATE, "invalid tensor rank");
+
+  if (t->rank > 0) {
+    if (t->shape == NULL)
+      return status_error(TT_ERR_INVALID_STATE, "tensor shape is NULL");
+
+    if (t->strides == NULL)
+      return status_error(TT_ERR_INVALID_STATE, "tensor strides are NULL");
+  }
+
+  /* Validate shape dimensions and calculate expected
+   * element count. */
+  for (i32 i = 0; i < t->rank; ++i) {
+    if (t->shape[i] < 0)
+      return status_error(TT_ERR_INVALID_STATE,
+                          "tensor contains a negative dimension");
+  }
+
+  i64 expected_numel = 0;
+
+  if (!T_get_numel(t->rank, t->shape, &expected_numel))
+    return status_error(TT_ERR_OVERFLOW,
+                        "tensor element count calculation failed");
+
+  if (t->num_el != expected_numel)
+    return status_error(TT_ERR_INVALID_STATE,
+                        "tensor element count does not match its shape");
+
+  /* Validate tensor offset. */
+  if (t->offset < 0)
+    return status_error(TT_ERR_INVALID_STATE, "negative tensor offset");
+
+  /* Validate storage dtype. */
+  if (!T_is_dtype_valid(t->storage->dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                        "invalid tensor storage dtype");
+
+  const size_t dtype_size = T_get_dtype_size(t->storage->dtype);
+
+  if (dtype_size == 0)
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                        "unsupported tensor storage dtype");
+
+  if (t->storage->n_bytes % dtype_size != 0)
+    return status_error(TT_ERR_INVALID_STATE,
+                        "storage size is not aligned to dtype size");
+
+  /* Validate storage allocation. */
+  if (t->storage->n_bytes > 0 && t->storage->data == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "tensor storage data is NULL");
+
+  /* Validate storage device. Preserve the actual backend
+   * error. */
+  Ten_Status status = T_validate_device(t->storage->device);
+
+  if (status.stype != TT_OK)
+    return status;
+
+  /* Validate that the logical tensor fits inside its
+   * storage. */
+  if (!T_validate_tensor_bounds(t))
+    return status_error(TT_ERR_OUT_OF_RANGE,
+                        "tensor metadata exceeds storage bounds");
 
   return status_ok();
 }
 
 Ten_Status T_data(const Tensor *src, void **data) {
-  if (src == NULL)
-    return status_error(TT_ERR_INVALID_ARG, "source tensor is NULL");
-
   if (data == NULL)
     return status_error(TT_ERR_INVALID_ARG, "data output pointer is NULL");
 
   *data = NULL;
 
-  if (src->storage == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "tensor storage is NULL");
-
-  Ten_Status status = T_is_host_accessible(src->storage->device);
-
+  Ten_Status status = T_validate_tensor(src);
   if (status.stype != TT_OK)
     return status;
 
-  if (src->offset < 0)
-    return status_error(TT_ERR_INVALID_ARG, "tensor offset is negative");
+  status = T_is_host_accessible(src->storage->device);
+  if (status.stype != TT_OK)
+    return status;
 
-  if (!T_validate_tensor_bounds(src))
-    return status_error(TT_ERR_INVALID_STATE,
-                        "tensor metadata exceeds storage bounds");
-
-  if (src->num_el > 0 && src->storage->data == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "tensor storage data is NULL");
+  if (src->num_el == 0)
+    return status_ok();
 
   size_t dtype_size = T_get_dtype_size(src->storage->dtype);
-
-  if (dtype_size == 0)
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported tensor dtype");
-
   size_t byte_offset = 0;
 
   if (T_checked_mul_size((size_t)src->offset, dtype_size, &byte_offset) !=
       RNG_OK)
     return status_error(TT_ERR_OVERFLOW, "tensor offset overflow");
 
-  if (src->num_el > 0)
-    *data = (unsigned char *)src->storage->data + byte_offset;
+  *data = (unsigned char *)src->storage->data + byte_offset;
 
   return status_ok();
 }
 
 Ten_Status T_const_data(const Tensor *src, const void **data) {
-  if (src == NULL)
-    return status_error(TT_ERR_INVALID_ARG, "source tensor is NULL");
-
   if (data == NULL)
     return status_error(TT_ERR_INVALID_ARG, "data output pointer is NULL");
 
   *data = NULL;
 
-  if (src->storage == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "tensor storage is NULL");
-
-  Ten_Status status = T_is_host_accessible(src->storage->device);
-
+  Ten_Status status = T_validate_tensor(src);
   if (status.stype != TT_OK)
     return status;
 
-  if (src->offset < 0)
-    return status_error(TT_ERR_INVALID_ARG, "tensor offset is negative");
+  status = T_is_host_accessible(src->storage->device);
+  if (status.stype != TT_OK)
+    return status;
 
-  if (!T_validate_tensor_bounds(src))
-    return status_error(TT_ERR_INVALID_STATE,
-                        "tensor metadata exceeds storage bounds");
-
-  if (src->num_el > 0 && src->storage->data == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "tensor storage data is NULL");
+  if (src->num_el == 0)
+    return status_ok();
 
   size_t dtype_size = T_get_dtype_size(src->storage->dtype);
-
-  if (dtype_size == 0)
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported tensor dtype");
-
   size_t byte_offset = 0;
 
   if (T_checked_mul_size((size_t)src->offset, dtype_size, &byte_offset) !=
       RNG_OK)
     return status_error(TT_ERR_OVERFLOW, "tensor offset overflow");
 
-  if (src->num_el > 0) {
-    *data = (const unsigned char *)src->storage->data + byte_offset;
-  }
+  *data = (const unsigned char *)src->storage->data + byte_offset;
 
   return status_ok();
 }
@@ -894,80 +952,65 @@ Ten_Status T_create_empty_storage(TensorStorage **storage, DataType dtype,
 }
 
 Ten_Status T_copy_tensor_data(TensorStorage *dst, const Tensor *src) {
-  if (dst == NULL || src == NULL)
-    return status_error(TT_ERR_INVALID_ARG, "source or destination is NULL");
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "destination storage is NULL");
 
-  if (src->storage == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "source has no storage");
-
-  Ten_Status status = T_validate_device(src->storage->device);
+  /* Validate the complete source tensor. */
+  Ten_Status status = T_validate_tensor(src);
   if (status.stype != TT_OK)
     return status;
 
+  /* Validate destination device. */
   status = T_validate_device(dst->device);
   if (status.stype != TT_OK)
     return status;
 
-  if (!T_is_dtype_valid(src->storage->dtype))
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported source dtype");
-
+  /* Source and destination must have matching dtypes. */
   if (dst->dtype != src->storage->dtype)
     return status_error(TT_ERR_DTYPE_MISMATCH, "storage dtype mismatch");
 
-  if (!T_is_ranks_valid(src->rank) ||
-      !T_is_shape_input_valid(src->shape, src->rank))
-    return status_error(TT_ERR_INVALID_ARG, "invalid source shape");
-
-  if (src->rank > 0 && src->strides == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "source strides are NULL");
-
   const size_t dtype_size = T_get_dtype_size(src->storage->dtype);
-  if (dtype_size == 0)
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported dtype");
 
-  i64 expected_numel;
-  if (!T_get_numel(src->rank, src->shape, &expected_numel))
-    return status_error(TT_ERR_OVERFLOW, "source element count overflow");
+  /* Validate destination storage size. */
+  if (dst->n_bytes % dtype_size != 0)
+    return status_error(TT_ERR_INVALID_STATE,
+                        "invalid destination storage size");
 
-  if (src->num_el < 0 || expected_numel != src->num_el)
-    return status_error(TT_ERR_INVALID_STATE, "source element count mismatch");
+  size_t required_bytes = 0;
 
-  if ((uint64_t)src->num_el > SIZE_MAX / dtype_size)
+  if (T_checked_mul_size((size_t)src->num_el, dtype_size, &required_bytes) !=
+      RNG_OK)
     return status_error(TT_ERR_OVERFLOW, "copy byte size overflow");
 
-  const size_t required_bytes = (size_t)src->num_el * dtype_size;
   if (dst->n_bytes < required_bytes)
     return status_error(TT_ERR_OUT_OF_RANGE,
                         "destination storage is too small");
 
+  /* Nothing to copy for an empty tensor. */
   if (required_bytes == 0)
     return status_ok();
 
-  if (dst->data == NULL || src->storage->data == NULL)
+  if (dst->data == NULL)
     return status_error(TT_ERR_INVALID_STATE,
-                        "source or destination data is NULL");
+                        "destination storage data is NULL");
 
-  if (src->storage->n_bytes % dtype_size != 0)
-    return status_error(TT_ERR_INVALID_STATE, "invalid source storage size");
-
+  /* Cross-device CUDA copies are not supported yet. */
   if (src->storage->device.devtype == CUDA && dst->device.devtype == CUDA &&
       src->storage->device.id != dst->device.id)
     return status_error(
         TT_ERR_UNSUPPORTED,
         "cross-device CUDA tensor copies are not supported yet");
 
-  if (!T_validate_tensor_bounds(src))
-    return status_error(TT_ERR_OUT_OF_RANGE,
-                        "source tensor exceeds storage bounds");
-
   bool is_contiguous = false;
+
   status = T_tensor_is_contiguous(src, &is_contiguous);
   if (status.stype != TT_OK)
     return status;
 
-  /* A contiguous logical tensor can be copied with one backend transfer. */
+  /* Contiguous logical tensors can use a single backend transfer. */
   if (is_contiguous) {
-    size_t byte_offset;
+    size_t byte_offset = 0;
+
     if (T_checked_mul_size((size_t)src->offset, dtype_size, &byte_offset) !=
         RNG_OK)
       return status_error(TT_ERR_OVERFLOW, "source byte offset overflow");
@@ -980,21 +1023,24 @@ Ten_Status T_copy_tensor_data(TensorStorage *dst, const Tensor *src) {
   }
 
   /*
-   * The generic strided gather currently runs on the host. Stage the source
-   * allocation to host memory when necessary, gather into a contiguous host
-   * buffer, then transfer that buffer to the destination device if needed.
+   * Generic strided gather runs on the host.
+   * Stage the source allocation if it resides on a device.
    */
   const Device host_device = {.devtype = CPU, .id = 0};
+
   const unsigned char *host_src = (const unsigned char *)src->storage->data;
+
   unsigned char *source_staging = NULL;
 
   if (src->storage->device.devtype != CPU) {
     source_staging = malloc(src->storage->n_bytes);
+
     if (source_staging == NULL)
       return status_error(TT_ERR_NO_MEMORY, "source staging allocation failed");
 
     status = storage_copy(source_staging, host_device, src->storage->data,
                           src->storage->device, src->storage->n_bytes);
+
     if (status.stype != TT_OK) {
       free(source_staging);
       return status;
@@ -1008,6 +1054,7 @@ Ten_Status T_copy_tensor_data(TensorStorage *dst, const Tensor *src) {
 
   if (dst->device.devtype != CPU) {
     destination_staging = malloc(required_bytes);
+
     if (destination_staging == NULL) {
       free(source_staging);
       return status_error(TT_ERR_NO_MEMORY,
@@ -1023,6 +1070,7 @@ Ten_Status T_copy_tensor_data(TensorStorage *dst, const Tensor *src) {
 
     for (i32 d = src->rank - 1; d >= 0; --d) {
       const i64 dim_size = src->shape[d];
+
       if (dim_size <= 0) {
         status = status_error(TT_ERR_INVALID_STATE,
                               "invalid dimension in non-empty source tensor");
@@ -1033,6 +1081,7 @@ Ten_Status T_copy_tensor_data(TensorStorage *dst, const Tensor *src) {
       remaining /= dim_size;
 
       i64 delta;
+
       if (T_check_i64_mul(coord, src->strides[d], &delta) != RNG_OK) {
         status = status_error(TT_ERR_OVERFLOW,
                               "source element offset multiplication overflow");
@@ -1053,8 +1102,9 @@ Ten_Status T_copy_tensor_data(TensorStorage *dst, const Tensor *src) {
       goto copy_cleanup;
     }
 
-    size_t src_byte_offset;
-    size_t dst_byte_offset;
+    size_t src_byte_offset = 0;
+    size_t dst_byte_offset = 0;
+
     if (T_checked_mul_size((size_t)src_index, dtype_size, &src_byte_offset) !=
             RNG_OK ||
         T_checked_mul_size((size_t)linear, dtype_size, &dst_byte_offset) !=
@@ -1077,6 +1127,7 @@ copy_cleanup:
 
   free(destination_staging);
   free(source_staging);
+
   return status;
 }
 

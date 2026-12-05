@@ -20,6 +20,19 @@ typedef struct {
                      size_t numel);
   Ten_Status (*copy)(void *dst, const void *src, size_t n_bytes,
                      Ten_CopyKind kind);
+  Ten_Status (*add)(Tensor *dst, const Tensor *a, const Tensor *b);
+  Ten_Status (*sub)(Tensor *dst, const Tensor *a, const Tensor *b);
+  Ten_Status (*mul)(Tensor *dst, const Tensor *a, const Tensor *b);
+  Ten_Status (*div)(Tensor *dst, const Tensor *a, const Tensor *b);
+  Ten_Status (*matmul)(Tensor *dst, const Tensor *a, const Tensor *b);
+  Ten_Status (*add_scalar)(Tensor *dst, const void *_scalar,
+                           const DataType type);
+  Ten_Status (*sub_scalar)(Tensor *dst, const void *_scalar,
+                           const DataType type);
+  Ten_Status (*mul_scalar)(Tensor *dst, const void *_scalar,
+                           const DataType type);
+  Ten_Status (*div_scalar)(Tensor *dst, const void *_scalar,
+                           const DataType type);
 } Ten_OpsBackend;
 
 typedef struct {

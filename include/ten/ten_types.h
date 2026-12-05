@@ -94,7 +94,19 @@ typedef enum DataType {
 
   DTYPE_COUNT
 } DataType;
-
+typedef union {
+  void *raw;
+  int8_t *i8;
+  int16_t *i16;
+  int32_t *i32;
+  int64_t *i64;
+  uint8_t *u8;
+  uint16_t *u16;
+  uint32_t *u32;
+  uint64_t *u64;
+  float *f32;
+  double *f64;
+} TypedPointer;
 /*
  * Status and result types
  *  */
@@ -161,6 +173,7 @@ extern const double PI;
 
 /* Data type utilities */
 
+const enum DataType promotion_table[DTYPE_COUNT][DTYPE_COUNT];
 extern size_t T_get_dtype_size(enum DataType dtype);
 
 extern bool T_is_dtype_sint(const enum DataType type);
@@ -169,7 +182,7 @@ extern bool T_is_dtype_float(const enum DataType type);
 extern bool T_is_dtype_uint(const enum DataType type);
 extern bool T_is_dtype_complex(const enum DataType type);
 extern bool T_is_dtype_valid(const enum DataType type);
-
+extern TypedPointer T_get_dtype_pointer(const DataType dtype, void *data);
 /* Checked size arithmetic */
 
 extern RangeStatus T_checked_add_size(size_t a, size_t b, size_t *out);

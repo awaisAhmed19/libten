@@ -110,6 +110,7 @@ bool T_validate_tensor_bounds(const Tensor *t) {
 
   return min_offset >= 0 && (uint64_t)max_offset < capacity;
 }
+
 Ten_Status T_create_tensor_view(TensorView *tv, const Tensor *t) {
 
   if (tv == NULL || t == NULL)
@@ -686,8 +687,8 @@ static Ten_Status tensor_copy_to_device(Tensor *dst, const Tensor *src,
                         "contiguous stride calculation failed");
   }
 
-  status = T_create_empty_storage(&tmp.storage, src->storage->dtype,
-                                  dst_device, n_bytes);
+  status = T_create_empty_storage(&tmp.storage, src->storage->dtype, dst_device,
+                                  n_bytes);
   if (status.stype != TT_OK) {
     T_destroy_tensor(&tmp);
     return status;

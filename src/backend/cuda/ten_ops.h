@@ -7,8 +7,36 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-Ten_Status cuda_add(Tensor *dst, const Tensor *a, const Tensor *b);
-Ten_Status cuda_matmul(Tensor *dst, const Tensor *a, const Tensor *b);
+
+Ten_Status cuda_add(TensorStorage *dst, const TensorStorage *a,
+                    const TensorStorage *b, size_t numel);
+
+Ten_Status cuda_sub(TensorStorage *dst, const TensorStorage *a,
+                    const TensorStorage *b, size_t numel);
+
+Ten_Status cuda_mul(TensorStorage *dst, const TensorStorage *a,
+                    const TensorStorage *b, size_t numel);
+
+Ten_Status cuda_div(TensorStorage *dst, const TensorStorage *a,
+                    const TensorStorage *b, size_t numel);
+
+/* Matrix operations */
+Ten_Status cuda_matmul(TensorStorage *dst, const TensorStorage *a,
+                       const TensorStorage *b, i64 rows, i64 cols, i64 inner,
+                       DataType dtype);
+
+/* Scalar operations */
+Ten_Status cuda_add_scalar(TensorStorage *dst, const TensorStorage *src,
+                           size_t numel, Ten_Scalar scalar);
+
+Ten_Status cuda_sub_scalar(TensorStorage *dst, const TensorStorage *src,
+                           size_t numel, Ten_Scalar scalar);
+
+Ten_Status cuda_mul_scalar(TensorStorage *dst, const TensorStorage *src,
+                           size_t numel, Ten_Scalar scalar);
+
+Ten_Status cuda_div_scalar(TensorStorage *dst, const TensorStorage *src,
+                           size_t numel, Ten_Scalar scalar);
 Ten_Status cuda_storage_fill(void *dst, const void *host_scalar, DataType dtype,
                              size_t numel);
 Ten_Status cuda_copy(void *dst, const void *src, size_t n_bytes,
