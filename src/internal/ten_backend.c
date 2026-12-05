@@ -27,11 +27,11 @@ static const Ten_Backend cuda_backend = {
         {
             .allocate = cuda_allocate,
             .deallocate = cuda_deallocate,
-            .copy = cuda_copy,
         },
     .ops =
         {
             .fill = cuda_storage_fill,
+            .copy = cuda_copy,
         },
 };
 #endif
