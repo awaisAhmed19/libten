@@ -213,26 +213,21 @@ static int test_unsupported_device_status(void) {
   if (cuda_device_available()) {
     Device device = {.devtype = CUDA, .id = 0};
 
-    void *device_values = NULL;
-    const size_t n_bytes = sizeof(values);
-
-    cudaError_t err = cudaMalloc(&device_values, n_bytes);
-    CHECK(err == cudaSuccess);
-
-    err = cudaMemcpy(device_values, values, n_bytes, cudaMemcpyHostToDevice);
-
-    if (err != cudaSuccess) {
-      cudaFree(device_values);
-      CHECK(0);
-    }
-
-    Ten_Status status =
-        T_create_tensor(&t, device_values, F32, shape, 1, device);
-
-    cudaFree(device_values);
-
-    CHECK_STATUS(status, TT_OK);
+    /* Constructor input is host memory even when storage is CUDA. */
+    CHECK_STATUS(T_create_tensor(&t, values, F32, shape, 1, device), TT_OK);
     CHECK(!tensor_is_empty(&t));
+
+    void *device_data = NULL;
+    Device actual_device;
+    CHECK_STATUS(T_device_data(&t, &device_data, &actual_device), TT_OK);
+    CHECK(device_data != NULL);
+    CHECK(actual_device.devtype == CUDA && actual_device.id == 0);
+
+    float copied_back[2] = {0};
+    CHECK_STATUS(storage_copy(copied_back, cpu_device(), device_data,
+                              actual_device, sizeof(copied_back)),
+                 TT_OK);
+    CHECK(copied_back[0] == values[0] && copied_back[1] == values[1]);
 
     T_destroy_tensor(&t);
   }

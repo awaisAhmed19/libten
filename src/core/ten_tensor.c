@@ -1214,8 +1214,9 @@ Ten_Status T_create_tensor(Tensor *t, const void *input_data,
     return status;
   }
 
-  status = T_create_tensor_storage(&tmp.storage, input_data, i_dtype, dev, dev,
-                                   n_bytes);
+  const Device host_device = {.devtype = CPU, .id = 0};
+  status = T_create_tensor_storage(&tmp.storage, input_data, i_dtype,
+                                   host_device, dev, n_bytes);
 
   if (status.stype != TT_OK) {
     release_tensor(&tmp);

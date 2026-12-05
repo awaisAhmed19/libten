@@ -607,7 +607,8 @@ Ten_Status T_tensor_reshape_view(Tensor *dst, const Tensor *src,
   return view_commit(dst, &tmp, src);
 }
 
-Ten_Status T_tensor_contiguous_materialize(Tensor *dst, const Tensor *src) {
+static Ten_Status tensor_copy_to_device(Tensor *dst, const Tensor *src,
+                                        Device dst_device) {
   if (dst == NULL || src == NULL)
     return status_error(TT_ERR_INVALID_ARG, "source or destination is NULL");
 
@@ -631,29 +632,25 @@ Ten_Status T_tensor_contiguous_materialize(Tensor *dst, const Tensor *src) {
   if (src->num_el < 0 || src->offset < 0)
     return status_error(TT_ERR_INVALID_ARG, "invalid source metadata");
 
-  /* Validate source device and backend. */
-  const Device source_device = src->storage->device;
-
-  Ten_Status status = T_validate_device(source_device);
+  Ten_Status status = T_validate_device(src->storage->device);
   if (status.stype != TT_OK)
     return status;
 
-  /* Validate dtype size. */
-  const size_t dtype_size = T_get_dtype_size(src->storage->dtype);
+  status = T_validate_device(dst_device);
+  if (status.stype != TT_OK)
+    return status;
 
+  const size_t dtype_size = T_get_dtype_size(src->storage->dtype);
   if (dtype_size == 0)
     return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported dtype");
 
-  /* Validate element count against shape. */
   i64 expected_numel;
-
   if (!T_get_numel(src->rank, src->shape, &expected_numel))
     return status_error(TT_ERR_OVERFLOW, "source element count overflow");
 
   if (expected_numel != src->num_el)
     return status_error(TT_ERR_INVALID_STATE, "source element count mismatch");
 
-  /* Validate storage size. */
   if (src->storage->n_bytes % dtype_size != 0)
     return status_error(TT_ERR_INVALID_STATE, "invalid source storage size");
 
@@ -662,7 +659,6 @@ Ten_Status T_tensor_contiguous_materialize(Tensor *dst, const Tensor *src) {
 
   const size_t n_bytes = (size_t)src->num_el * dtype_size;
 
-  /* Validate source tensor bounds. */
   if (!T_validate_tensor_bounds(src))
     return status_error(TT_ERR_OUT_OF_RANGE, "tensor exceeds storage bounds");
 
@@ -670,67 +666,57 @@ Ten_Status T_tensor_contiguous_materialize(Tensor *dst, const Tensor *src) {
     return status_error(TT_ERR_INVALID_STATE, "source storage data is NULL");
 
   Tensor tmp = {0};
-
   tmp.rank = src->rank;
   tmp.num_el = src->num_el;
   tmp.offset = 0;
 
-  /* Allocate destination shape. */
   if (!T_allocate_shape(&tmp, src->shape, src->rank)) {
     T_destroy_tensor(&tmp);
     return status_error(TT_ERR_NO_MEMORY, "shape allocation failed");
   }
 
-  /* Allocate destination strides. */
   if (!T_allocate_stride(&tmp)) {
     T_destroy_tensor(&tmp);
     return status_error(TT_ERR_NO_MEMORY, "stride allocation failed");
   }
 
-  /* Generate contiguous strides. */
   if (!T_calculate_strides(tmp.strides, tmp.shape, tmp.rank)) {
     T_destroy_tensor(&tmp);
     return status_error(TT_ERR_OVERFLOW,
                         "contiguous stride calculation failed");
   }
 
-  /* Allocate storage on the source device. */
   status = T_create_empty_storage(&tmp.storage, src->storage->dtype,
-                                  source_device, n_bytes);
-
+                                  dst_device, n_bytes);
   if (status.stype != TT_OK) {
     T_destroy_tensor(&tmp);
     return status;
   }
 
-  if (n_bytes > 0 && tmp.storage->data == NULL) {
-    T_destroy_tensor(&tmp);
-    return status_error(TT_ERR_INVALID_STATE,
-                        "destination storage data is NULL");
-  }
-
-  /*
-   * Copy logical tensor elements into contiguous destination storage.
-   *
-   * T_copy_tensor_data handles:
-   * - Contiguous backend-to-backend transfers.
-   * - Non-contiguous host gathering.
-   * - CUDA source staging.
-   * - CUDA destination staging.
-   */
   if (n_bytes > 0) {
     status = T_copy_tensor_data(tmp.storage, src);
-
     if (status.stype != TT_OK) {
       T_destroy_tensor(&tmp);
       return status;
     }
   }
 
-  /* Commit ownership only after successful construction. */
   *dst = tmp;
-
   return status_ok();
+}
+
+Ten_Status T_tensor_contiguous_materialize(Tensor *dst, const Tensor *src) {
+  if (src == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "source tensor is NULL");
+
+  if (src->storage == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "source has no storage");
+
+  return tensor_copy_to_device(dst, src, src->storage->device);
+}
+
+Ten_Status T_tensor_to_device(Tensor *dst, const Tensor *src, Device device) {
+  return tensor_copy_to_device(dst, src, device);
 }
 
 Ten_Status T_tensor_slice(Tensor *dst, const Tensor *src, i32 dim, i64 start,

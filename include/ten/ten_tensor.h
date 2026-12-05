@@ -45,13 +45,13 @@ typedef struct TensorView {
 
 /*
  * Creates a tensor by copying host input data into newly
- * allocated storage.
+ * allocated storage on the requested device.
  *
  * Requirements:
  * - t must point to a zero-initialized Tensor.
  * - input_shape must contain rank dimensions when rank > 0.
- * - input_data must be non-NULL when the tensor requires
- *   nonzero bytes.
+ * - input_data is always a host pointer, regardless of the target device.
+ * - input_data must be non-NULL when the tensor requires nonzero bytes.
  *
  * On success, t owns its storage reference and metadata.
  * On failure, t remains empty.
@@ -211,6 +211,15 @@ extern Ten_Status T_device_data(const Tensor *t, void **data, Device *device);
  */
 extern Ten_Status T_tensor_contiguous_materialize(Tensor *dst,
                                                   const Tensor *src);
+
+/*
+ * Creates an independent contiguous copy of the source tensor on `device`.
+ * Logical values are copied, so views are materialized in their logical
+ * element order. The source tensor is not modified and no implicit transfer
+ * occurs in other tensor operations.
+ */
+extern Ten_Status T_tensor_to_device(Tensor *dst, const Tensor *src,
+                                     Device device);
 
 /*
  * 9. Reshape operations
