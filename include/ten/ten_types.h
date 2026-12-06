@@ -173,7 +173,7 @@ extern const double PI;
 
 /* Data type utilities */
 
-const enum DataType promotion_table[DTYPE_COUNT][DTYPE_COUNT];
+extern const enum DataType promotion_table[DTYPE_COUNT][DTYPE_COUNT];
 extern size_t T_get_dtype_size(enum DataType dtype);
 
 extern bool T_is_dtype_sint(const enum DataType type);

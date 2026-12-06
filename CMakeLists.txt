@@ -109,7 +109,9 @@ set(TEN_SOURCES
     src/core/ten_view.c
     src/internal/ten_backend.c
     src/backend/cpu/ten_memory.c
-    src/backend/cpu/ten_ops.c)
+    src/backend/cpu/ten_ops.c
+    src/backend/cpu/math/cpu_convert.c
+    src/backend/cpu/math/cpu_binary.c)
 
 if(TEN_CUDA_AVAILABLE)
   list(APPEND TEN_SOURCES src/backend/cuda/ten_memory.cu)
@@ -197,6 +199,7 @@ if(BUILD_TESTING)
   ten_add_test(checked tensor_checked_test.c)
   ten_add_test(views tensor_views_test.c)
   ten_add_test(ops_boundary tensor_type_checked_test.c)
+  ten_add_test(ops_test tensor_ops_test.c)
 
   # * The checked test directly uses the CUDA runtime when CUDA is enabled -
 
