@@ -49,6 +49,7 @@ Ten_Status cpu_copy(void *dst, const void *src, size_t n_bytes,
 
 Ten_Status cpu_add(TensorStorage *dst, const TensorStorage *a,
                    const TensorStorage *b, size_t numel) {
+
   if (dst == NULL || a == NULL || b == NULL)
     return status_error(TT_ERR_INVALID_ARG,
                         "source or destination storage is NULL");
@@ -72,22 +73,155 @@ Ten_Status cpu_add(TensorStorage *dst, const TensorStorage *a,
 
   if (dst->data == NULL || a->data == NULL || b->data == NULL)
     return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
-  return status_ok();
+
+  /* Dispatch to the appropriate typed implementation. */
+  CPU_BINARY_COMBINATIONS(DISPATCH_CPU_ADD)
+
+  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                      "no CPU addition kernel for dtype combination");
 }
 
 Ten_Status cpu_sub(TensorStorage *dst, const TensorStorage *a,
-                   const TensorStorage *b, size_t numel) {}
+                   const TensorStorage *b, size_t numel) {
+  if (dst == NULL || a == NULL || b == NULL)
+    return status_error(TT_ERR_INVALID_ARG,
+                        "source or destination storage is NULL");
+
+  if (!T_is_dtype_valid(a->dtype) || !T_is_dtype_valid(b->dtype) ||
+      !T_is_dtype_valid(dst->dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported storage dtype");
+
+  const DataType out_dtype = promotion_table[a->dtype][b->dtype];
+
+  if (!T_is_dtype_valid(out_dtype) || T_get_dtype_size(out_dtype) == 0)
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                        "unsupported promotion result");
+
+  if (dst->dtype != out_dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "destination dtype does not match promotion result");
+
+  if (numel == 0)
+    return status_ok();
+
+  if (dst->data == NULL || a->data == NULL || b->data == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
+
+  /* Dispatch to the appropriate typed implementation. */
+  CPU_BINARY_COMBINATIONS(DISPATCH_CPU_SUB)
+
+  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                      "no CPU addition kernel for dtype combination");
+}
 
 Ten_Status cpu_mul(TensorStorage *dst, const TensorStorage *a,
-                   const TensorStorage *b, size_t numel) {}
+                   const TensorStorage *b, size_t numel) {
+  if (dst == NULL || a == NULL || b == NULL)
+    return status_error(TT_ERR_INVALID_ARG,
+                        "source or destination storage is NULL");
+
+  if (!T_is_dtype_valid(a->dtype) || !T_is_dtype_valid(b->dtype) ||
+      !T_is_dtype_valid(dst->dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported storage dtype");
+
+  const DataType out_dtype = promotion_table[a->dtype][b->dtype];
+
+  if (!T_is_dtype_valid(out_dtype) || T_get_dtype_size(out_dtype) == 0)
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                        "unsupported promotion result");
+
+  if (dst->dtype != out_dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "destination dtype does not match promotion result");
+
+  if (numel == 0)
+    return status_ok();
+
+  if (dst->data == NULL || a->data == NULL || b->data == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
+
+  /* Dispatch to the appropriate typed implementation. */
+  CPU_BINARY_COMBINATIONS(DISPATCH_CPU_MUL)
+
+  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                      "no CPU addition kernel for dtype combination");
+}
 
 Ten_Status cpu_div(TensorStorage *dst, const TensorStorage *a,
-                   const TensorStorage *b, size_t numel) {}
+                   const TensorStorage *b, size_t numel) {
+  if (dst == NULL || a == NULL || b == NULL)
+    return status_error(TT_ERR_INVALID_ARG,
+                        "source or destination storage is NULL");
+
+  if (!T_is_dtype_valid(a->dtype) || !T_is_dtype_valid(b->dtype) ||
+      !T_is_dtype_valid(dst->dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported storage dtype");
+
+  const DataType out_dtype = promotion_table[a->dtype][b->dtype];
+
+  if (!T_is_dtype_valid(out_dtype) || T_get_dtype_size(out_dtype) == 0)
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                        "unsupported promotion result");
+
+  if (dst->dtype != out_dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "destination dtype does not match promotion result");
+
+  if (numel == 0)
+    return status_ok();
+
+  if (dst->data == NULL || a->data == NULL || b->data == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
+
+  /* Dispatch to the appropriate typed implementation. */
+  CPU_BINARY_COMBINATIONS(DISPATCH_CPU_DIV)
+
+  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                      "no CPU addition kernel for dtype combination");
+}
 
 /* Matrix operations */
 Ten_Status cpu_matmul(TensorStorage *dst, const TensorStorage *a,
                       const TensorStorage *b, i64 rows, i64 cols, i64 inner,
-                      DataType dtype) {}
+                      DataType dtype) {
+
+  if (dst == NULL || a == NULL || b == NULL)
+    return status_error(TT_ERR_INVALID_ARG,
+                        "source or destination storage is NULL");
+
+  if (!T_is_dtype_valid(a->dtype) || !T_is_dtype_valid(b->dtype) ||
+      !T_is_dtype_valid(dst->dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported storage dtype");
+
+  if (rows < 0 || cols < 0 || inner < 0)
+    return status_error(TT_ERR_INVALID_ARG,
+                        "matrix dimensions cannot be negative");
+
+  if (a->dtype != dtype || b->dtype != dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "input dtype does not match requested dtype");
+
+  const DataType out_dtype = promotion_table[a->dtype][b->dtype];
+
+  if (!T_is_dtype_valid(out_dtype) || T_get_dtype_size(out_dtype) == 0)
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                        "unsupported promotion result");
+
+  if (dst->dtype != out_dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "destination dtype does not match promotion result");
+
+  if (rows == 0 || cols == 0)
+    return status_ok();
+
+  if (dst->data == NULL || a->data == NULL || b->data == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
+
+  // CPU_BINARY_COMBINATIONS(DISPATCH_CPU_MATMUL)
+
+  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                      "no CPU matmul kernel for dtype combination");
+}
 
 /* Scalar operations */
 Ten_Status cpu_add_scalar(TensorStorage *dst, const TensorStorage *src,

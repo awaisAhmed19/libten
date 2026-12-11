@@ -45,6 +45,19 @@
  * Primitive type aliases
  *  */
 
+/*
+ * Device types
+ *  */
+typedef struct {
+  float real;
+  float imaginary;
+} Complex64;
+
+typedef struct {
+  double real;
+  double imaginary;
+} Complex128;
+
 typedef int8_t i8;
 typedef int16_t i16;
 typedef int32_t i32;
@@ -59,10 +72,8 @@ typedef void u0;
 
 typedef float f32;
 typedef double f64;
-
-/*
- * Device types
- *  */
+typedef Complex64 c64;
+typedef Complex128 c128;
 
 enum DevType { CPU = 0, CUDA = 1 };
 
@@ -94,21 +105,9 @@ typedef enum DataType {
 
   DTYPE_COUNT
 } DataType;
-typedef union {
-  void *raw;
-  int8_t *i8;
-  int16_t *i16;
-  int32_t *i32;
-  int64_t *i64;
-  uint8_t *u8;
-  uint16_t *u16;
-  uint32_t *u32;
-  uint64_t *u64;
-  float *f32;
-  double *f64;
-} TypedPointer;
-/*
- * Status and result types
+
+/*                                                                           \
+ * Status and result types                                                   \
  *  */
 
 typedef enum RangeStatus {
@@ -142,20 +141,6 @@ typedef struct {
  * Complex types
  *  */
 
-typedef struct {
-  float real;
-  float imaginary;
-} Complex64;
-
-typedef Complex64 c64;
-
-typedef struct {
-  double real;
-  double imaginary;
-} Complex128;
-
-typedef Complex128 c128;
-
 /*
  * C API
  *
@@ -182,7 +167,7 @@ extern bool T_is_dtype_float(const enum DataType type);
 extern bool T_is_dtype_uint(const enum DataType type);
 extern bool T_is_dtype_complex(const enum DataType type);
 extern bool T_is_dtype_valid(const enum DataType type);
-extern TypedPointer T_get_dtype_pointer(const DataType dtype, void *data);
+// extern TypedPointer T_get_dtype_pointer(const DataType dtype, void *data);
 /* Checked size arithmetic */
 
 extern RangeStatus T_checked_add_size(size_t a, size_t b, size_t *out);
