@@ -18,6 +18,11 @@ static const Ten_Backend cpu_backend = {
         {
             .fill = cpu_storage_fill,
             .copy = cpu_copy,
+            .add = cpu_add,
+            .sub = cpu_sub,
+            .mul = cpu_mul,
+            .div = cpu_div,
+            .matmul = cpu_matmul,
         },
 };
 
