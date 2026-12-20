@@ -2,12 +2,57 @@
 #define TEN_TENSOR_BACKEND_H
 
 #include "ten/ten_tensor.h"
+#include <math.h>
+#define T_CHUNK_2048 2048u
+#define T_CHUNK_1024 1024u
+#define T_CHUNK_512 512u
 typedef enum {
   TEN_COPY_HOST_TO_HOST,
   TEN_COPY_HOST_TO_DEVICE,
   TEN_COPY_DEVICE_TO_HOST,
   TEN_COPY_DEVICE_TO_DEVICE
 } Ten_CopyKind;
+
+typedef enum {
+  TEN_ADD,
+  TEN_SUB,
+  TEN_MUL,
+  TEN_DIV,
+  TEN_MATMUL,
+  TEN_OP_COUNT
+} Ten_Ops;
+
+typedef void (*cast_fn)(void *dst, const void *src, size_t n);
+typedef Ten_Status (*op_fn)(void *out, const void *a, const void *b, size_t n);
+
+#define INT_LIST(X)                                                            \
+  X(I8, int8_t, INT_MIN)                                                       \
+  X(I16, int16_t, INT_MIN)                                                     \
+  X(I32, int32_t, INT_MIN)                                                     \
+  X(I64, int64_t, INT_MIN)                                                     \
+  X(U8, uint8_t, 0)                                                            \
+  X(U16, uint16_t, 0)                                                          \
+  X(U32, uint32_t, 0)                                                          \
+  X(U64, uint64_t, 0)
+
+#define FLT_LIST(X) X(F32, float) X(F64, double)
+#define CPX_LIST(X) X(C64, Complex64, float) X(C128, Complex128, double)
+#define REAL_OUTER(X) INT_LIST(X) FLT_LIST(X)
+#define REAL_INNER(X, ...)                                                     \
+  X(I8, int8_t, __VA_ARGS__)                                                   \
+  X(I16, int16_t, __VA_ARGS__)                                                 \
+  X(I32, int32_t, __VA_ARGS__)                                                 \
+  X(I64, int64_t, __VA_ARGS__)                                                 \
+  X(U8, uint8_t, __VA_ARGS__)                                                  \
+  X(U16, uint16_t, __VA_ARGS__)                                                \
+  X(U32, uint32_t, __VA_ARGS__)                                                \
+  X(U64, uint64_t, __VA_ARGS__)                                                \
+  X(F32, float, __VA_ARGS__)                                                   \
+  X(F64, double, __VA_ARGS__)
+
+#define CPX_INNER(X, ...)                                                      \
+  X(C64, Complex64, float, __VA_ARGS__)                                        \
+  X(C128, Complex128, double, __VA_ARGS__)
 
 typedef struct {
   Ten_Status (*allocate)(void **ptr, size_t n_bytes);

@@ -168,6 +168,10 @@ if(BUILD_TESTING)
   function(ten_configure_test target_name)
     target_link_libraries(${target_name} PRIVATE ten)
 
+    if(NOT MSVC)
+      target_link_libraries(${target_name} PRIVATE m)
+    endif()
+
     target_include_directories(
       ${target_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
                              ${CMAKE_CURRENT_SOURCE_DIR}/tests)

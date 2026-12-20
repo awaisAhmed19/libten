@@ -135,10 +135,67 @@ static int test_empty_tensor(void) {
   return 0;
 }
 
+static int test_tensor_empty_allocates_without_initialization(void) {
+  const i64 shape[] = {2, 3};
+  Tensor t = {0};
+
+  CHECK_STATUS(T_tensor_empty(&t, F32, shape, 2, cpu_device()), TT_OK);
+
+  CHECK(t.rank == 2);
+  CHECK(t.num_el == 6);
+  CHECK(t.offset == 0);
+  CHECK(t.shape[0] == 2 && t.shape[1] == 3);
+  CHECK(t.strides[0] == 3 && t.strides[1] == 1);
+  CHECK(t.storage != NULL);
+  CHECK(t.storage->dtype == F32);
+  CHECK(t.storage->device.devtype == CPU);
+  CHECK(t.storage->n_bytes == 6 * sizeof(float));
+  CHECK(t.storage->data != NULL);
+
+  /* Do not inspect values: their contents are intentionally indeterminate. */
+  T_destroy_tensor(&t);
+  CHECK(tensor_is_empty(&t));
+  return 0;
+}
+
+static int test_tensor_empty_supports_complex_dtype(void) {
+  const i64 shape[] = {4};
+  Tensor t = {0};
+
+  CHECK_STATUS(T_tensor_empty(&t, C128, shape, 1, cpu_device()), TT_OK);
+  CHECK(t.num_el == 4);
+  CHECK(t.storage != NULL);
+  CHECK(t.storage->dtype == C128);
+  CHECK(t.storage->n_bytes == 4 * sizeof(c128));
+  CHECK(t.storage->data != NULL);
+
+  T_destroy_tensor(&t);
+  CHECK(tensor_is_empty(&t));
+  return 0;
+}
+
+static int test_tensor_empty_rejects_nonempty_destination(void) {
+  const i64 shape[] = {2};
+  const float data[] = {1.0f, 2.0f};
+  Tensor t = {0};
+
+  CHECK_STATUS(T_create_tensor(&t, data, F32, shape, 1, cpu_device()), TT_OK);
+  CHECK_STATUS(T_tensor_empty(&t, F32, shape, 1, cpu_device()),
+               TT_ERR_INVALID_STATE);
+  CHECK(t.num_el == 2);
+  CHECK(((const float *)t.storage->data)[0] == 1.0f);
+
+  T_destroy_tensor(&t);
+  return 0;
+}
+
 int main(void) {
   if (test_rejects_null_output() || test_rejects_invalid_rank() ||
       test_constructs_and_copies_f32() || test_scalar() ||
-      test_empty_tensor()) {
+      test_empty_tensor() ||
+      test_tensor_empty_allocates_without_initialization() ||
+      test_tensor_empty_supports_complex_dtype() ||
+      test_tensor_empty_rejects_nonempty_destination()) {
     return EXIT_FAILURE;
   }
 

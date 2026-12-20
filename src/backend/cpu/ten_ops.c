@@ -4,6 +4,89 @@
 #include "ten/ten_types.h"
 #include <stddef.h>
 #include <string.h>
+
+static Ten_Status cpu_bin_contiguous(Ten_Ops op, void *out, DataType o_dtype,
+                                     const void *a, const DataType a_dtype,
+                                     const void *b, const DataType b_dtype,
+                                     size_t numel) {
+  if ((unsigned)op >= (unsigned)TEN_OP_COUNT)
+    return status_error(TT_ERR_INVALID_ARG, "Invalid binary operations");
+
+  if (!T_is_dtype_valid(a_dtype) || !T_is_dtype_valid(b_dtype) ||
+      !T_is_dtype_valid(o_dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                        "unsupported datatype passed");
+
+  if (promotion_table[a_dtype][b_dtype] != o_dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "output dtype doesnt match promotion table result");
+
+  if (numel == 0)
+    return status_ok();
+
+  if (out == NULL || a == NULL || b == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "NULL buffer in binary operations");
+
+  const op_fn kernel = op_table[op][o_dtype];
+  if (kernel == NULL)
+    return status_error(TT_ERR_UNSUPPORTED, "no kernel for operation / dtype");
+
+  cast_fn cast_a = NULL;
+  cast_fn cast_b = NULL;
+
+  if (a_dtype != o_dtype) {
+    cast_a = cast_table[a_dtype][o_dtype];
+    if (cast_a == NULL)
+      return status_error(TT_ERR_UNSUPPORTED, "no cast for left operand");
+  }
+
+  if (b_dtype != o_dtype) {
+    cast_b = cast_table[b_dtype][o_dtype];
+    if (cast_b == NULL)
+      return status_error(TT_ERR_UNSUPPORTED, "no cast for left operand");
+  }
+
+  const size_t out_uz = T_get_dtype_size(o_dtype);
+  const size_t a_uz = T_get_dtype_size(a_dtype);
+  const size_t b_uz = T_get_dtype_size(b_dtype);
+
+  _Alignas(16) unsigned char a_buf[T_CHUNK_1024 * sizeof(Complex128)];
+  _Alignas(16) unsigned char b_buf[T_CHUNK_1024 * sizeof(Complex128)];
+
+  unsigned char *po = (unsigned char *)out;
+  const unsigned char *pa = (const unsigned char *)a;
+  const unsigned char *pb = (const unsigned char *)b;
+
+  for (size_t done = 0; done < numel;) {
+    size_t n = numel - done;
+    if (n > T_CHUNK_1024)
+      n = T_CHUNK_1024;
+
+    const void *ka = pa;
+    const void *kb = pb;
+
+    if (cast_a != NULL) {
+      cast_a(a_buf, pa, n);
+      ka = a_buf;
+    }
+    if (cast_b != NULL) {
+      cast_b(b_buf, pb, n);
+      kb = b_buf;
+    }
+
+    Ten_Status status = kernel(po, ka, kb, n);
+    if (status.stype != TT_OK)
+      return status;
+
+    po += n * out_uz;
+    pa += n * a_uz;
+    pb += n * b_uz;
+
+    done += n;
+  }
+  return status_ok();
+}
+
 Ten_Status cpu_storage_fill(void *data, const void *host_scalar, DataType dtype,
                             size_t numel) {
   if (host_scalar == NULL || (numel > 0 && data == NULL))
@@ -47,254 +130,28 @@ Ten_Status cpu_copy(void *dst, const void *src, size_t n_bytes,
   return status_ok();
 }
 
-#define DEFINE_CPU_ADD(OUT, LHS, RHS, LNAME, RNAME)                            \
-  void cpu_##LNAME##_##RNAME##_add(OUT *restrict out, const LHS *restrict lhs, \
-                                   const RHS *restrict rhs, size_t numel) {    \
-    for (size_t i = 0; i < numel; ++i) {                                       \
-      out[i] = (OUT)lhs[i] + (OUT)rhs[i];                                      \
-    }                                                                          \
-  }
-
-/* Generate every supported combination */
-CPU_BINARY_COMBINATIONS(DEFINE_CPU_ADD)
-
-#undef DEFINE_CPU_ADD
-
-#define DEFINE_CPU_SUB(OUT, LHS, RHS, LNAME, RNAME)                            \
-  void cpu_##LNAME##_##RNAME##_sub(OUT *restrict out, const LHS *restrict lhs, \
-                                   const RHS *restrict rhs, size_t numel) {    \
-    for (size_t i = 0; i < numel; ++i) {                                       \
-      out[i] = (OUT)lhs[i] - (OUT)rhs[i];                                      \
-    }                                                                          \
-  }
-
-CPU_BINARY_COMBINATIONS(DEFINE_CPU_SUB)
-
-#undef DEFINE_CPU_SUB
-
-#define DEFINE_CPU_MUL(OUT, LHS, RHS, LNAME, RNAME)                            \
-  void cpu_##LNAME##_##RNAME##_mul(OUT *restrict out, const LHS *restrict lhs, \
-                                   const RHS *restrict rhs, size_t numel) {    \
-    for (size_t i = 0; i < numel; ++i) {                                       \
-      out[i] = (OUT)lhs[i] * (OUT)rhs[i];                                      \
-    }                                                                          \
-  }
-
-CPU_BINARY_COMBINATIONS(DEFINE_CPU_MUL)
-
-#undef DEFINE_CPU_MUL
-
-#define DEFINE_CPU_DIV(OUT, LHS, RHS, LNAME, RNAME)                            \
-  void cpu_##LNAME##_##RNAME##_div(OUT *restrict out, const LHS *restrict lhs, \
-                                   const RHS *restrict rhs, size_t numel) {    \
-    for (size_t i = 0; i < numel; ++i) {                                       \
-      out[i] = (OUT)lhs[i] / (OUT)rhs[i];                                      \
-    }                                                                          \
-  }
-
-CPU_BINARY_COMBINATIONS(DEFINE_CPU_DIV)
-
-#undef DEFINE_CPU_DIV
-
-/*
- * TODO: Revisit matmul accumulator dtype.
- *
- * Currently using double as a common accumulator type for real-number
- * operations, then casting the final result to OUT.
- *
- * Investigate a proper accumulator dtype policy per input combination.
- * Consider integer overflow, precision loss for 64-bit integers, and
- * output conversion semantics. Ensure CPU and CUDA backends follow
- * consistent rules.
- */
-
-#define DEFINE_CPU_MATMUL(OUT, LHS, RHS, LNAME, RNAME)                         \
-  void cpu_##LNAME##_##RNAME##_matmul(                                         \
-      OUT *restrict out, const LHS *restrict lhs, const RHS *restrict rhs,     \
-      size_t M, size_t K, size_t N) {                                          \
-                                                                               \
-    for (size_t i = 0; i < M; ++i) {                                           \
-      for (size_t j = 0; j < N; ++j) {                                         \
-        double sum = 0.0;                                                      \
-                                                                               \
-        for (size_t k = 0; k < K; ++k) {                                       \
-          sum += (double)lhs[i * K + k] * (double)rhs[k * N + j];              \
-        }                                                                      \
-                                                                               \
-        out[i * N + j] = (OUT)sum;                                             \
-      }                                                                        \
-    }                                                                          \
-  }
-CPU_BINARY_COMBINATIONS(DEFINE_CPU_MATMUL)
-#undef DEFINE_CPU_MATMUL
-
-#define DISPATCH_CPU_ADD(OUT, LHS, RHS, LNAME, RNAME)                          \
-  if (a->dtype == CPU_DTYPE(LNAME) && b->dtype == CPU_DTYPE(RNAME)) {          \
-    cpu_##LNAME##_##RNAME##_add((OUT *)dst->data, (const LHS *)a->data,        \
-                                (const RHS *)b->data, numel);                  \
-    return status_ok();                                                        \
-  }
-
-#define DISPATCH_CPU_SUB(OUT, LHS, RHS, LNAME, RNAME)                          \
-  if (a->dtype == CPU_DTYPE(LNAME) && b->dtype == CPU_DTYPE(RNAME)) {          \
-    cpu_##LNAME##_##RNAME##_sub((OUT *)dst->data, (const LHS *)a->data,        \
-                                (const RHS *)b->data, numel);                  \
-    return status_ok();                                                        \
-  }
-
-#define DISPATCH_CPU_MUL(OUT, LHS, RHS, LNAME, RNAME)                          \
-  if (a->dtype == CPU_DTYPE(LNAME) && b->dtype == CPU_DTYPE(RNAME)) {          \
-    cpu_##LNAME##_##RNAME##_mul((OUT *)dst->data, (const LHS *)a->data,        \
-                                (const RHS *)b->data, numel);                  \
-    return status_ok();                                                        \
-  }
-
-#define DISPATCH_CPU_DIV(OUT, LHS, RHS, LNAME, RNAME)                          \
-  if (a->dtype == CPU_DTYPE(LNAME) && b->dtype == CPU_DTYPE(RNAME)) {          \
-    cpu_##LNAME##_##RNAME##_div((OUT *)dst->data, (const LHS *)a->data,        \
-                                (const RHS *)b->data, numel);                  \
-    return status_ok();                                                        \
-  }
-
-#define DISPATCH_CPU_MATMUL(OUT, LHS, RHS, LNAME, RNAME)                       \
-  if (a->dtype == CPU_DTYPE(LNAME) && b->dtype == CPU_DTYPE(RNAME)) {          \
-    cpu_##LNAME##_##RNAME##_matmul((OUT *)dst->data, (const LHS *)a->data,     \
-                                   (const RHS *)b->data, (size_t)rows,         \
-                                   (size_t)inner, (size_t)cols);               \
-    return status_ok();                                                        \
-  }
-
 Ten_Status cpu_add(TensorStorage *dst, const TensorStorage *a,
                    const TensorStorage *b, size_t numel) {
-
-  if (dst == NULL || a == NULL || b == NULL)
-    return status_error(TT_ERR_INVALID_ARG,
-                        "source or destination storage is NULL");
-
-  if (!T_is_dtype_valid(a->dtype) || !T_is_dtype_valid(b->dtype) ||
-      !T_is_dtype_valid(dst->dtype))
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported storage dtype");
-
-  const DataType out_dtype = promotion_table[a->dtype][b->dtype];
-
-  if (!T_is_dtype_valid(out_dtype) || T_get_dtype_size(out_dtype) == 0)
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                        "unsupported promotion result");
-
-  if (dst->dtype != out_dtype)
-    return status_error(TT_ERR_DTYPE_MISMATCH,
-                        "destination dtype does not match promotion result");
-
-  if (numel == 0)
-    return status_ok();
-
-  if (dst->data == NULL || a->data == NULL || b->data == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
-
-  /* Dispatch to the appropriate typed implementation. */
-  CPU_BINARY_COMBINATIONS(DISPATCH_CPU_ADD)
-
-  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                      "no CPU addition kernel for dtype combination");
+  return cpu_bin_contiguous(TEN_ADD, dst->data, dst->dtype, a->data, a->dtype,
+                            b->data, b->dtype, numel);
 }
 
 Ten_Status cpu_sub(TensorStorage *dst, const TensorStorage *a,
                    const TensorStorage *b, size_t numel) {
-  if (dst == NULL || a == NULL || b == NULL)
-    return status_error(TT_ERR_INVALID_ARG,
-                        "source or destination storage is NULL");
-
-  if (!T_is_dtype_valid(a->dtype) || !T_is_dtype_valid(b->dtype) ||
-      !T_is_dtype_valid(dst->dtype))
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported storage dtype");
-
-  const DataType out_dtype = promotion_table[a->dtype][b->dtype];
-
-  if (!T_is_dtype_valid(out_dtype) || T_get_dtype_size(out_dtype) == 0)
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                        "unsupported promotion result");
-
-  if (dst->dtype != out_dtype)
-    return status_error(TT_ERR_DTYPE_MISMATCH,
-                        "destination dtype does not match promotion result");
-
-  if (numel == 0)
-    return status_ok();
-
-  if (dst->data == NULL || a->data == NULL || b->data == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
-
-  /* Dispatch to the appropriate typed implementation. */
-  CPU_BINARY_COMBINATIONS(DISPATCH_CPU_SUB)
-
-  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                      "no CPU addition kernel for dtype combination");
+  return cpu_bin_contiguous(TEN_SUB, dst->data, dst->dtype, a->data, a->dtype,
+                            b->data, b->dtype, numel);
 }
 
 Ten_Status cpu_mul(TensorStorage *dst, const TensorStorage *a,
                    const TensorStorage *b, size_t numel) {
-  if (dst == NULL || a == NULL || b == NULL)
-    return status_error(TT_ERR_INVALID_ARG,
-                        "source or destination storage is NULL");
-
-  if (!T_is_dtype_valid(a->dtype) || !T_is_dtype_valid(b->dtype) ||
-      !T_is_dtype_valid(dst->dtype))
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported storage dtype");
-
-  const DataType out_dtype = promotion_table[a->dtype][b->dtype];
-
-  if (!T_is_dtype_valid(out_dtype) || T_get_dtype_size(out_dtype) == 0)
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                        "unsupported promotion result");
-
-  if (dst->dtype != out_dtype)
-    return status_error(TT_ERR_DTYPE_MISMATCH,
-                        "destination dtype does not match promotion result");
-
-  if (numel == 0)
-    return status_ok();
-
-  if (dst->data == NULL || a->data == NULL || b->data == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
-
-  /* Dispatch to the appropriate typed implementation. */
-  CPU_BINARY_COMBINATIONS(DISPATCH_CPU_MUL)
-
-  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                      "no CPU addition kernel for dtype combination");
+  return cpu_bin_contiguous(TEN_MUL, dst->data, dst->dtype, a->data, a->dtype,
+                            b->data, b->dtype, numel);
 }
 
 Ten_Status cpu_div(TensorStorage *dst, const TensorStorage *a,
                    const TensorStorage *b, size_t numel) {
-  if (dst == NULL || a == NULL || b == NULL)
-    return status_error(TT_ERR_INVALID_ARG,
-                        "source or destination storage is NULL");
-
-  if (!T_is_dtype_valid(a->dtype) || !T_is_dtype_valid(b->dtype) ||
-      !T_is_dtype_valid(dst->dtype))
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported storage dtype");
-
-  const DataType out_dtype = promotion_table[a->dtype][b->dtype];
-
-  if (!T_is_dtype_valid(out_dtype) || T_get_dtype_size(out_dtype) == 0)
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                        "unsupported promotion result");
-
-  if (dst->dtype != out_dtype)
-    return status_error(TT_ERR_DTYPE_MISMATCH,
-                        "destination dtype does not match promotion result");
-
-  if (numel == 0)
-    return status_ok();
-
-  if (dst->data == NULL || a->data == NULL || b->data == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
-
-  /* Dispatch to the appropriate typed implementation. */
-  CPU_BINARY_COMBINATIONS(DISPATCH_CPU_DIV)
-
-  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                      "no CPU addition kernel for dtype combination");
+  return cpu_bin_contiguous(TEN_DIV, dst->data, dst->dtype, a->data, a->dtype,
+                            b->data, b->dtype, numel);
 }
 
 /* Matrix operations */
@@ -334,7 +191,7 @@ Ten_Status cpu_matmul(TensorStorage *dst, const TensorStorage *a,
   if (dst->data == NULL || a->data == NULL || b->data == NULL)
     return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
 
-  CPU_BINARY_COMBINATIONS(DISPATCH_CPU_MATMUL)
+  // CPU_BINARY_COMBINATIONS(DISPATCH_CPU_MATMUL)
 
   return status_error(TT_ERR_DTYPE_UNSUPPORTED,
                       "no CPU matmul kernel for dtype combination");

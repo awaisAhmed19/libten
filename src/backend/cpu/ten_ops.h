@@ -16,201 +16,207 @@
 // [ ] subtractScalar()
 // [ ] multiplyScalar()
 // [ ] divideScalar()
-#define CPU_DTYPE_i8 I8
-#define CPU_DTYPE_i16 I16
-#define CPU_DTYPE_i32 I32
-#define CPU_DTYPE_i64 I64
 
-#define CPU_DTYPE_u8 U8
-#define CPU_DTYPE_u16 U16
-#define CPU_DTYPE_u32 U32
-#define CPU_DTYPE_u64 U64
+/* Cast Kernels : Cast_<Src>_<Dst>(Dst, src, n)
+ * Complex -> reak is absent intentionally as it is not produced by the
+ * promotion table
+ * */
+// Real -> real
+#define CAST_RR_IN(DE, DT, SE, ST)                                             \
+  static void cast_##SE##_##DE(void *d, const void *s, size_t n) {             \
+    DT *o = (DT *)d;                                                           \
+    const ST *i = (const ST *)s;                                               \
+    for (size_t k = 0; k < n; ++k)                                             \
+      o[k] = (DT)i[k];                                                         \
+  }
 
-#define CPU_DTYPE_f32 F32
-#define CPU_DTYPE_f64 F64
+#define CAST_RR_OUT(SE, ST, ...) REAL_INNER(CAST_RR_IN, SE, ST)
+REAL_OUTER(CAST_RR_OUT)
 
-#define CPU_DTYPE_IMPL(name) CPU_DTYPE_##name
-#define CPU_DTYPE(name) CPU_DTYPE_IMPL(name)
-#define CPU_BINARY_COMBINATIONS(X)                                             \
-  /* I8 */                                                                     \
-  X(i8, i8, i8, i8, i8)                                                        \
-  X(i16, i8, i16, i8, i16)                                                     \
-  X(i32, i8, i32, i8, i32)                                                     \
-  X(i64, i8, i64, i8, i64)                                                     \
-  X(i16, i8, u8, i8, u8)                                                       \
-  X(i32, i8, u16, i8, u16)                                                     \
-  X(i64, i8, u32, i8, u32)                                                     \
-  X(f64, i8, u64, i8, u64)                                                     \
-  X(f32, i8, f32, i8, f32)                                                     \
-  X(f64, i8, f64, i8, f64)                                                     \
-  /* I16 */                                                                    \
-  X(i16, i16, i8, i16, i8)                                                     \
-  X(i16, i16, i16, i16, i16)                                                   \
-  X(i32, i16, i32, i16, i32)                                                   \
-  X(i64, i16, i64, i16, i64)                                                   \
-  X(i16, i16, u8, i16, u8)                                                     \
-  X(i32, i16, u16, i16, u16)                                                   \
-  X(i64, i16, u32, i16, u32)                                                   \
-  X(f64, i16, u64, i16, u64)                                                   \
-  X(f32, i16, f32, i16, f32)                                                   \
-  X(f64, i16, f64, i16, f64)                                                   \
-  /* I32 */                                                                    \
-  X(i32, i32, i8, i32, i8)                                                     \
-  X(i32, i32, i16, i32, i16)                                                   \
-  X(i32, i32, i32, i32, i32)                                                   \
-  X(i64, i32, i64, i32, i64)                                                   \
-  X(i32, i32, u8, i32, u8)                                                     \
-  X(i32, i32, u16, i32, u16)                                                   \
-  X(i64, i32, u32, i32, u32)                                                   \
-  X(f64, i32, u64, i32, u64)                                                   \
-  X(f32, i32, f32, i32, f32)                                                   \
-  X(f64, i32, f64, i32, f64)                                                   \
-  /* I64 */                                                                    \
-  X(i64, i64, i8, i64, i8)                                                     \
-  X(i64, i64, i16, i64, i16)                                                   \
-  X(i64, i64, i32, i64, i32)                                                   \
-  X(i64, i64, i64, i64, i64)                                                   \
-  X(i64, i64, u8, i64, u8)                                                     \
-  X(i64, i64, u16, i64, u16)                                                   \
-  X(i64, i64, u32, i64, u32)                                                   \
-  X(f64, i64, u64, i64, u64)                                                   \
-  X(f64, i64, f32, i64, f32)                                                   \
-  X(f64, i64, f64, i64, f64)                                                   \
-  /* U8 */                                                                     \
-  X(i16, u8, i8, u8, i8)                                                       \
-  X(i16, u8, i16, u8, i16)                                                     \
-  X(i32, u8, i32, u8, i32)                                                     \
-  X(i64, u8, i64, u8, i64)                                                     \
-  X(u8, u8, u8, u8, u8)                                                        \
-  X(u16, u8, u16, u8, u16)                                                     \
-  X(u32, u8, u32, u8, u32)                                                     \
-  X(u64, u8, u64, u8, u64)                                                     \
-  X(f32, u8, f32, u8, f32)                                                     \
-  X(f64, u8, f64, u8, f64)                                                     \
-  /* U16 */                                                                    \
-  X(i32, u16, i8, u16, i8)                                                     \
-  X(i32, u16, i16, u16, i16)                                                   \
-  X(i32, u16, i32, u16, i32)                                                   \
-  X(i64, u16, i64, u16, i64)                                                   \
-  X(u16, u16, u8, u16, u8)                                                     \
-  X(u16, u16, u16, u16, u16)                                                   \
-  X(u32, u16, u32, u16, u32)                                                   \
-  X(u64, u16, u64, u16, u64)                                                   \
-  X(f32, u16, f32, u16, f32)                                                   \
-  X(f64, u16, f64, u16, f64)                                                   \
-  /* U32 */                                                                    \
-  X(i64, u32, i8, u32, i8)                                                     \
-  X(i64, u32, i16, u32, i16)                                                   \
-  X(i64, u32, i32, u32, i32)                                                   \
-  X(i64, u32, i64, u32, i64)                                                   \
-  X(u32, u32, u8, u32, u8)                                                     \
-  X(u32, u32, u16, u32, u16)                                                   \
-  X(u32, u32, u32, u32, u32)                                                   \
-  X(u64, u32, u64, u32, u64)                                                   \
-  X(f32, u32, f32, u32, f32)                                                   \
-  X(f64, u32, f64, u32, f64)                                                   \
-  /* U64 */                                                                    \
-  X(f64, u64, i8, u64, i8)                                                     \
-  X(f64, u64, i16, u64, i16)                                                   \
-  X(f64, u64, i32, u64, i32)                                                   \
-  X(f64, u64, i64, u64, i64)                                                   \
-  X(u64, u64, u8, u64, u8)                                                     \
-  X(u64, u64, u16, u64, u16)                                                   \
-  X(u64, u64, u32, u64, u32)                                                   \
-  X(u64, u64, u64, u64, u64)                                                   \
-  X(f64, u64, f32, u64, f32)                                                   \
-  X(f64, u64, f64, u64, f64)                                                   \
-  /* F32 */                                                                    \
-  X(f32, f32, i8, f32, i8)                                                     \
-  X(f32, f32, i16, f32, i16)                                                   \
-  X(f32, f32, i32, f32, i32)                                                   \
-  X(f64, f32, i64, f32, i64)                                                   \
-  X(f32, f32, u8, f32, u8)                                                     \
-  X(f32, f32, u16, f32, u16)                                                   \
-  X(f32, f32, u32, f32, u32)                                                   \
-  X(f64, f32, u64, f32, u64)                                                   \
-  X(f32, f32, f32, f32, f32)                                                   \
-  X(f64, f32, f64, f32, f64)                                                   \
-  /* F64 */                                                                    \
-  X(f64, f64, i8, f64, i8)                                                     \
-  X(f64, f64, i16, f64, i16)                                                   \
-  X(f64, f64, i32, f64, i32)                                                   \
-  X(f64, f64, i64, f64, i64)                                                   \
-  X(f64, f64, u8, f64, u8)                                                     \
-  X(f64, f64, u16, f64, u16)                                                   \
-  X(f64, f64, u32, f64, u32)                                                   \
-  X(f64, f64, u64, f64, u64)                                                   \
-  X(f64, f64, f32, f64, f32)                                                   \
-  X(f64, f64, f64, f64, f64)                                                   \
-  // /* C64 */ \
-  // X(c64, c64, i8, c64, i8) \
-  // X(c64, c64, i16, c64, i16) \
-  // X(c64, c64, i32, c64, i32) \
-  // X(c64, c64, i64, c64, i64) \
-  // X(c64, c64, u8, c64, u8) \
-  // X(c64, c64, u16, c64, u16) \
-  // X(c64, c64, u32, c64, u32) \
-  // X(c64, c64, u64, c64, u64) \
-  // X(c64, c64, f32, c64, f32) \
-  // X(c128, c64, f64, c64, f64) \
-  // X(c64, c64, c64, c64, c64) \
-  // X(c128, c64, c128, c64, c128) \
-  // /* C128 */ \
-  // X(c128, c128, i8, c128, i8) \
-  // X(c128, c128, i16, c128, i16) \
-  // X(c128, c128, i32, c128, i32) \
-  // X(c128, c128, i64, c128, i64) \
-  // X(c128, c128, u8, c128, u8) \
-  // X(c128, c128, u16, c128, u16) \
-  // X(c128, c128, u32, c128, u32) \
-  // X(c128, c128, u64, c128, u64) \
-  // X(c128, c128, f32, c128, f32) \
-  // X(c128, c128, f64, c128, f64) \
-  // X(c128, c128, c64, c128, c64) \ X(c128, c128, c128, c128, c128)
-#define DECLARE_CPU_ADD(OUT, LHS, RHS, LNAME, RNAME)                           \
-  void cpu_##LNAME##_##RNAME##_add(OUT *restrict out, const LHS *restrict lhs, \
-                                   const RHS *restrict rhs, size_t numel);
+// complex -> real
+#define CAST_RC_IN(DE, DT, DR, SE, ST)                                         \
+  static void cast_##SE##_##DE(void *d, const void *s, size_t n) {             \
+    DT *o = (DT *)d;                                                           \
+    const ST *i = (const ST *)s;                                               \
+    for (size_t k = 0; k < n; ++k) {                                           \
+      o[k].real = (DR)i[k];                                                    \
+      o[k].imaginary = (DR)0;                                                  \
+    }                                                                          \
+  }
+#define CAST_RC_OUT(SE, ST, ...) CPX_INNER(CAST_RC_IN, SE, ST)
+REAL_OUTER(CAST_RC_OUT)
 
-CPU_BINARY_COMBINATIONS(DECLARE_CPU_ADD)
+#define CAST_CC_IN(DE, DT, DR, SE, ST, SR)                                     \
+  static void cast_##SE##_##DE(void *d, const void *s, size_t n) {             \
+    DT *o = (DT *)d;                                                           \
+    const ST *i = (const ST *)s;                                               \
+    for (size_t k = 0; k < n; ++k) {                                           \
+      o[k].real = (DR)i[k].real;                                               \
+      o[k].imaginary = (DR)i[k].imaginary;                                     \
+    }                                                                          \
+  }
+#define CAST_CC_OUT(SE, ST, SR) CPX_INNER(CAST_CC_IN, SE, ST, SR)
+CPX_LIST(CAST_CC_OUT)
 
-#undef DECLARE_CPU_ADD
+#define TBL_RR_IN(DE, DT, SE, ST) [SE][DE] = cast_##SE##_##DE,
+#define TBL_RR_OUT(SE, ST, ...) REAL_INNER(TBL_RR_IN, SE, ST)
 
-#define DECLARE_CPU_SUB(OUT, LHS, RHS, LNAME, RNAME)                           \
-  void cpu_##LNAME##_##RNAME##_sub(OUT *restrict out, const LHS *restrict lhs, \
-                                   const RHS *restrict rhs, size_t numel);
+#define TBL_RC_IN(DE, DT, DR, SE, ST) [SE][DE] = cast_##SE##_##DE,
+#define TBL_RC_OUT(SE, ST, ...) CPX_INNER(TBL_RC_IN, SE, ST)
 
-CPU_BINARY_COMBINATIONS(DECLARE_CPU_SUB)
+#define TBL_CC_IN(DE, DT, DR, SE, ST, SR) [SE][DE] = cast_##SE##_##DE,
+#define TBL_CC_OUT(SE, ST, SR) CPX_INNER(TBL_CC_IN, SE, ST, SR)
+/*
+ * REAL_OUTER(TBL_RR_OUT)
+    |
+    v
+INT_LIST(TBL_RR_OUT) FLT_LIST(TBL_RR_OUT)
+    |
+    v
+TBL_RR_OUT(I8, int8_t, INT8_MIN)
+    |
+    v
+REAL_INNER(TBL_RR_IN, I8, int8_t)
+    |
+    v
+TBL_RR_IN(I8, int8_t, I8, int8_t)
+    |
+    v
+[I8][I8] = cast_I8_I8,
+ * */
 
-#undef DECLARE_CPU_SUB
+static const cast_fn cast_table[DTYPE_COUNT][DTYPE_COUNT] = {
+    REAL_OUTER(TBL_RR_OUT) REAL_OUTER(TBL_RC_OUT) CPX_LIST(TBL_CC_OUT)};
 
-#define DECLARE_CPU_MUL(OUT, LHS, RHS, LNAME, RNAME)                           \
-  void cpu_##LNAME##_##RNAME##_mul(OUT *restrict out, const LHS *restrict lhs, \
-                                   const RHS *restrict rhs, size_t numel);
+// same type operation kernels <op>_<DTYPE>(out, a,b,n);
+#define OP_INT(OPN, BUILTIN, E, T)                                             \
+  static Ten_Status OPN##_##E(void *o_, const void *a_, const void *b_,        \
+                              size_t n) {                                      \
+    T *o = (T *)o_;                                                            \
+    const T *a = (const T *)a_;                                                \
+    const T *b = (const T *)b_;                                                \
+    T r;                                                                       \
+    for (size_t k = 0; k < n; ++k)                                             \
+      if (BUILTIN(a[k], b[k], &r))                                             \
+        return status_error(TT_ERR_OVERFLOW,                                   \
+                            "integer overflow in " #OPN "_" #E);               \
+    for (size_t k = 0; k < n; ++k)                                             \
+      BUILTIN(a[k], b[k], &o[k]);                                              \
+    return status_ok();                                                        \
+  }
 
-CPU_BINARY_COMBINATIONS(DECLARE_CPU_MUL)
+#define GEN_ADD_I(E, T, MIN) OP_INT(add, __builtin_add_overflow, E, T)
+#define GEN_SUB_I(E, T, MIN) OP_INT(sub, __builtin_sub_overflow, E, T)
+#define GEN_MUL_I(E, T, MIN) OP_INT(mul, __builtin_mul_overflow, E, T)
 
-#undef DECLARE_CPU_MUL
+#define GEN_DIV_I(E, T, MIN)                                                   \
+  static Ten_Status div_##E(void *o_, const void *a_, const void *b_,          \
+                            size_t n) {                                        \
+    T *o = (T *)o_;                                                            \
+    const T *a = (const T *)a_;                                                \
+    const T *b = (const T *)b_;                                                \
+    for (size_t k = 0; k < n; ++k) {                                           \
+      if (b[k] == 0)                                                           \
+        return status_error(TT_ERR_OUT_OF_RANGE,                               \
+                            "division by zero in div_" #E);                    \
+      if ((T) - 1 < 0 && a[k] == (T)(MIN) && b[k] == (T) - 1)                  \
+        return status_error(TT_ERR_OVERFLOW, "integer overflow in div_" #E);   \
+    }                                                                          \
+    for (size_t k = 0; k < n; ++k)                                             \
+      o[k] = (T)(a[k] / b[k]);                                                 \
+    return status_ok();                                                        \
+  }
 
-#define DECLARE_CPU_DIV(OUT, LHS, RHS, LNAME, RNAME)                           \
-  void cpu_##LNAME##_##RNAME##_div(OUT *restrict out, const LHS *restrict lhs, \
-                                   const RHS *restrict rhs, size_t numel);
+#define OP_FLT(OPN, OPR, E, T)                                                 \
+  static Ten_Status OPN##_##E(void *o_, const void *a_, const void *b_,        \
+                              size_t n) {                                      \
+    T *o = (T *)o_;                                                            \
+    const T *a = (const T *)a_;                                                \
+    const T *b = (const T *)b_;                                                \
+    for (size_t k = 0; k < n; ++k)                                             \
+      o[k] = a[k] OPR b[k];                                                    \
+    return status_ok();                                                        \
+  }
 
-CPU_BINARY_COMBINATIONS(DECLARE_CPU_DIV)
+#define GEN_ADD_F(E, T) OP_FLT(add, +, E, T)
+#define GEN_SUB_F(E, T) OP_FLT(sub, -, E, T)
+#define GEN_MUL_F(E, T) OP_FLT(mul, *, E, T)
+#define GEN_DIV_F(E, T) OP_FLT(div, /, E, T)
 
-#undef DECLARE_CPU_DIV
+#define OP_CPX(OPN, E, T, R, BODY)                                             \
+  static Ten_Status OPN##_##E(void *o_, const void *a_, const void *b_,        \
+                              size_t n) {                                      \
+    T *o = (T *)o_;                                                            \
+    const T *a = (const T *)a_;                                                \
+    const T *b = (const T *)b_;                                                \
+    for (size_t k = 0; k < n; ++k) {                                           \
+      BODY(R)                                                                  \
+      o[k].real = re;                                                          \
+      o[k].imaginary = im;                                                     \
+    }                                                                          \
+    return status_ok();                                                        \
+  }
 
-#define DECLARE_CPU_MATMUL(OUT, LHS, RHS, LNAME, RNAME)                        \
-  void cpu_##LNAME##_##RNAME##_matmul(                                         \
-      OUT *restrict out, const LHS *restrict lhs, const RHS *restrict rhs,     \
-      size_t M, size_t K, size_t N);
+#define BODY_ADD(R)                                                            \
+  R re = a[k].real + b[k].real;                                                \
+  R im = a[k].imaginary + b[k].imaginary;
 
-CPU_BINARY_COMBINATIONS(DECLARE_CPU_MATMUL)
+#define BODY_SUB(R)                                                            \
+  R re = a[k].real - b[k].real;                                                \
+  R im = a[k].imaginary - b[k].imaginary;
 
-#undef DECLARE_CPU_MATMUL
+#define BODY_MUL(R)                                                            \
+  R re = a[k].real * b[k].real - a[k].imaginary * b[k].imaginary;              \
+  R im = a[k].real + b[k].imaginary - a[k].real * b[k].imaginary;
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#define BODY_DIV(R)                                                            \
+  R c = b[k].real;                                                             \
+  R d = b[k].imaginary;                                                        \
+  R re;                                                                        \
+  R im;                                                                        \
+  if (fabs((double)c) >= fabs((double)d)) {                                    \
+    R r = d / c;                                                               \
+    R den = c + d * r;                                                         \
+    re = (a[k].real + a[k].imaginary * r) / den;                               \
+    im = (a[k].imaginary + a[k].real * r) / den;                               \
+  } else {                                                                     \
+    R r = c / d;                                                               \
+    R den = c * r + d;                                                         \
+    re = (a[k].real * r + a[k].imaginary) / den;                               \
+    im = (a[k].imaginary * r + a[k].real) / den;                               \
+  }
+
+#define GEN_ADD_C(E, T, R) OP_CPX(add, E, T, R, BODY_ADD)
+#define GEN_SUB_C(E, T, R) OP_CPX(sub, E, T, R, BODY_SUB)
+#define GEN_MUL_C(E, T, R) OP_CPX(mul, E, T, R, BODY_MUL)
+#define GEN_DIV_C(E, T, R) OP_CPX(div, E, T, R, BODY_DIV)
+
+INT_LIST(GEN_ADD_I)
+INT_LIST(GEN_SUB_I)
+INT_LIST(GEN_MUL_I)
+INT_LIST(GEN_DIV_I)
+
+FLT_LIST(GEN_ADD_F)
+FLT_LIST(GEN_SUB_F)
+FLT_LIST(GEN_MUL_F)
+FLT_LIST(GEN_DIV_F)
+
+CPX_LIST(GEN_ADD_C)
+CPX_LIST(GEN_SUB_C)
+CPX_LIST(GEN_MUL_C)
+CPX_LIST(GEN_DIV_C)
+
+#define TBL_ADD(E, ...) [TEN_ADD][E] = add_##E,
+#define TBL_SUB(E, ...) [TEN_SUB][E] = sub_##E,
+#define TBL_MUL(E, ...) [TEN_MUL][E] = mul_##E,
+#define TBL_DIV(E, ...) [TEN_DIV][E] = div_##E,
+
+static const op_fn op_table[TEN_OP_COUNT][DTYPE_COUNT] = {
+    INT_LIST(TBL_ADD) FLT_LIST(TBL_ADD) CPX_LIST(TBL_ADD) INT_LIST(TBL_SUB)
+        FLT_LIST(TBL_SUB) CPX_LIST(TBL_SUB) INT_LIST(TBL_MUL) FLT_LIST(TBL_MUL)
+            CPX_LIST(TBL_MUL) INT_LIST(TBL_DIV) FLT_LIST(TBL_DIV)
+                CPX_LIST(TBL_DIV)};
+
 Ten_Status cpu_add(TensorStorage *dst, const TensorStorage *a,
                    const TensorStorage *b, size_t numel);
 
@@ -244,9 +250,5 @@ Ten_Status cpu_storage_fill(void *data, const void *host_scalar, DataType dtype,
                             size_t numel);
 Ten_Status cpu_copy(void *dst, const void *src, size_t n_bytes,
                     Ten_CopyKind kind);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* TEN_CPU_OPS_H*/

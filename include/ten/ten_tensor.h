@@ -99,6 +99,10 @@ extern Ten_Status T_clone(Tensor *dst, const Tensor *src);
  * These functions allocate new tensors; they do not modify
  * an existing tensor's values.
  */
+extern Ten_Status T_tensor_empty(Tensor *t, const DataType dtype,
+                                 const i64 *shape, const i32 rank,
+                                 const Device dev);
+
 extern Ten_Status T_tensor_ones(Tensor *t, const DataType dtype,
                                 const i64 *shape, const i32 rank,
                                 const Device dev);

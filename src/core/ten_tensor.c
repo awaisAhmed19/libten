@@ -10,11 +10,8 @@
 #include <cuda_runtime_api.h>
 #endif
 
-typedef enum { FROM_SCALAR, ONES, ZEROS } FillMode;
+typedef enum { FROM_SCALAR, ONES, ZEROS, EMPTY } FillMode;
 
-// static bool by_value_cpu(void *data, const void *scalar, const DataType
-// dtype,
-//                          const i64 numel);
 bool T_is_ranks_valid(const i32 ranks) {
   return 0 <= ranks && ranks <= TT_MAX_RANK;
 }
@@ -684,6 +681,9 @@ static bool initialize_data(void *data, DataType dtype, i64 numel,
 
   if (numel == 0)
     return true;
+
+  if (mode == EMPTY)
+    return data != NULL;
 
   if (data == NULL)
     return false;
@@ -1408,31 +1408,10 @@ Ten_Status T_tensor_reshape(Tensor *dst, const Tensor *src, const i64 *shape,
   return status_ok();
 }
 
-// static bool by_value_cpu(void *data, const void *scalar, const DataType
-// dtype,
-//                          const i64 numel) {
-//   if (numel < 0 || scalar == NULL || (numel > 0 && data == NULL))
-//     return false;
-//
-//   size_t dt_size = T_get_dtype_size(dtype);
-//
-//   /* Complex fill is unsupported. */
-//   if (dt_size == 0 || T_is_dtype_complex(dtype))
-//     return false;
-//
-//   size_t total_bytes = 0;
-//
-//   if (T_checked_mul_size((size_t)numel, dt_size, &total_bytes) != RNG_OK)
-//     return false;
-//
-//   unsigned char *dst = (unsigned char *)data;
-//
-//   for (i64 i = 0; i < numel; ++i)
-//     memcpy(dst + (size_t)i * dt_size, scalar, dt_size);
-//
-//   return true;
-// }
-
+Ten_Status T_tensor_empty(Tensor *t, const DataType dtype, const i64 *shape,
+                          const i32 rank, const Device dev) {
+  return tensor_create_initialized(t, dtype, shape, rank, dev, EMPTY, NULL);
+}
 Ten_Status T_tensor_ones(Tensor *t, const DataType dtype, const i64 *shape,
                          const i32 rank, const Device dev) {
   return tensor_create_initialized(t, dtype, shape, rank, dev, ONES, NULL);
