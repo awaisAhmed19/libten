@@ -4,6 +4,8 @@
 #include "internal/ten_backend.h"
 #include "ten/ten_status.h"
 #include "ten/ten_tensor.h"
+#include <math.h>
+#include <string.h>
 // Element-wise operations
 // [ ] add()
 // [ ] subtract()
@@ -127,6 +129,27 @@ static const cast_fn cast_table[DTYPE_COUNT][DTYPE_COUNT] = {
     return status_ok();                                                        \
   }
 
+#define GEN_MATMUL_I(E, T, MIN)                                                \
+  static Ten_Status matmul_##E(void *c_, const void *a_, const void *b_,       \
+                               size_t M, size_t K, size_t N) {                 \
+    T *c = (T *)c_;                                                            \
+    const T *a = (const T *)a_;                                                \
+    const T *b = (const T *)b_;                                                \
+    memset(c, 0, M * N * sizeof(T));                                           \
+    for (size_t i = 0; i < M; ++i)                                             \
+      for (size_t k = 0; k < K; ++k) {                                         \
+        const T aik = a[i * K + k];                                            \
+        for (size_t j = 0; j < N; ++j) {                                       \
+          T prod;                                                              \
+          if (__builtin_mul_overflow(aik, b[k * N + j], &prod) ||              \
+              __builtin_add_overflow(c[i * N + j], prod, &c[i * N + j]))       \
+            return status_error(TT_ERR_OVERFLOW,                               \
+                                "integer overflow in matmul_" #E);             \
+        }                                                                      \
+      }                                                                        \
+    return status_ok();                                                        \
+  }
+
 #define OP_FLT(OPN, OPR, E, T)                                                 \
   static Ten_Status OPN##_##E(void *o_, const void *a_, const void *b_,        \
                               size_t n) {                                      \
@@ -142,6 +165,21 @@ static const cast_fn cast_table[DTYPE_COUNT][DTYPE_COUNT] = {
 #define GEN_SUB_F(E, T) OP_FLT(sub, -, E, T)
 #define GEN_MUL_F(E, T) OP_FLT(mul, *, E, T)
 #define GEN_DIV_F(E, T) OP_FLT(div, /, E, T)
+#define GEN_MATMUL_F(E, T)                                                     \
+  static Ten_Status matmul_##E(void *c_, const void *a_, const void *b_,       \
+                               size_t M, size_t K, size_t N) {                 \
+    T *c = (T *)c_;                                                            \
+    const T *a = (const T *)a_;                                                \
+    const T *b = (const T *)b_;                                                \
+    memset(c, 0, M * N * sizeof(T));                                           \
+    for (size_t i = 0; i < M; ++i)                                             \
+      for (size_t k = 0; k < K; ++k) {                                         \
+        const T aik = a[i * K + k];                                            \
+        for (size_t j = 0; j < N; ++j)                                         \
+          c[i * N + j] += aik * b[k * N + j];                                  \
+      }                                                                        \
+    return status_ok();                                                        \
+  }
 
 #define OP_CPX(OPN, E, T, R, BODY)                                             \
   static Ten_Status OPN##_##E(void *o_, const void *a_, const void *b_,        \
@@ -167,23 +205,23 @@ static const cast_fn cast_table[DTYPE_COUNT][DTYPE_COUNT] = {
 
 #define BODY_MUL(R)                                                            \
   R re = a[k].real * b[k].real - a[k].imaginary * b[k].imaginary;              \
-  R im = a[k].real + b[k].imaginary - a[k].real * b[k].imaginary;
+  R im = a[k].real * b[k].imaginary + a[k].imaginary * b[k].real;
 
 #define BODY_DIV(R)                                                            \
-  R c = b[k].real;                                                             \
-  R d = b[k].imaginary;                                                        \
+  R div_c = b[k].real;                                                         \
+  R div_d = b[k].imaginary;                                                    \
   R re;                                                                        \
   R im;                                                                        \
-  if (fabs((double)c) >= fabs((double)d)) {                                    \
-    R r = d / c;                                                               \
-    R den = c + d * r;                                                         \
-    re = (a[k].real + a[k].imaginary * r) / den;                               \
-    im = (a[k].imaginary + a[k].real * r) / den;                               \
+  if (fabs((double)div_c) >= fabs((double)div_d)) {                            \
+    R div_r = div_d / div_c;                                                   \
+    R div_den = div_c + div_d * div_r;                                         \
+    re = (a[k].real + a[k].imaginary * div_r) / div_den;                       \
+    im = (a[k].imaginary - a[k].real * div_r) / div_den;                       \
   } else {                                                                     \
-    R r = c / d;                                                               \
-    R den = c * r + d;                                                         \
-    re = (a[k].real * r + a[k].imaginary) / den;                               \
-    im = (a[k].imaginary * r + a[k].real) / den;                               \
+    R div_r = div_c / div_d;                                                   \
+    R div_den = div_c * div_r + div_d;                                         \
+    re = (a[k].real * div_r + a[k].imaginary) / div_den;                       \
+    im = (a[k].imaginary * div_r - a[k].real) / div_den;                       \
   }
 
 #define GEN_ADD_C(E, T, R) OP_CPX(add, E, T, R, BODY_ADD)
@@ -191,25 +229,50 @@ static const cast_fn cast_table[DTYPE_COUNT][DTYPE_COUNT] = {
 #define GEN_MUL_C(E, T, R) OP_CPX(mul, E, T, R, BODY_MUL)
 #define GEN_DIV_C(E, T, R) OP_CPX(div, E, T, R, BODY_DIV)
 
+#define GEN_MATMUL_C(E, T, R)                                                  \
+  static Ten_Status matmul_##E(void *c_, const void *a_, const void *b_,       \
+                               size_t M, size_t K, size_t N) {                 \
+    T *c = (T *)c_;                                                            \
+    const T *a = (const T *)a_;                                                \
+    const T *b = (const T *)b_;                                                \
+    memset(c, 0, M * N * sizeof(T));                                           \
+    for (size_t i = 0; i < M; ++i)                                             \
+      for (size_t k = 0; k < K; ++k) {                                         \
+        const R ar = a[i * K + k].real, ai = a[i * K + k].imaginary;           \
+        for (size_t j = 0; j < N; ++j) {                                       \
+          const R br = b[k * N + j].real, bi = b[k * N + j].imaginary;         \
+          c[i * N + j].real += ar * br - ai * bi;                              \
+          c[i * N + j].imaginary += ar * bi + ai * br;                         \
+        }                                                                      \
+      }                                                                        \
+    return status_ok();                                                        \
+  }
 INT_LIST(GEN_ADD_I)
 INT_LIST(GEN_SUB_I)
 INT_LIST(GEN_MUL_I)
 INT_LIST(GEN_DIV_I)
+INT_LIST(GEN_MATMUL_I)
 
 FLT_LIST(GEN_ADD_F)
 FLT_LIST(GEN_SUB_F)
 FLT_LIST(GEN_MUL_F)
 FLT_LIST(GEN_DIV_F)
+FLT_LIST(GEN_MATMUL_F)
 
 CPX_LIST(GEN_ADD_C)
 CPX_LIST(GEN_SUB_C)
 CPX_LIST(GEN_MUL_C)
 CPX_LIST(GEN_DIV_C)
+CPX_LIST(GEN_MATMUL_C)
 
 #define TBL_ADD(E, ...) [TEN_ADD][E] = add_##E,
 #define TBL_SUB(E, ...) [TEN_SUB][E] = sub_##E,
 #define TBL_MUL(E, ...) [TEN_MUL][E] = mul_##E,
 #define TBL_DIV(E, ...) [TEN_DIV][E] = div_##E,
+#define TBL_MATMUL(E, ...) [E] = matmul_##E,
+
+static const matmul_fn matmul_table[DTYPE_COUNT] = {
+    INT_LIST(TBL_MATMUL) FLT_LIST(TBL_MATMUL) CPX_LIST(TBL_MATMUL)};
 
 static const op_fn op_table[TEN_OP_COUNT][DTYPE_COUNT] = {
     INT_LIST(TBL_ADD) FLT_LIST(TBL_ADD) CPX_LIST(TBL_ADD) INT_LIST(TBL_SUB)
@@ -229,10 +292,8 @@ Ten_Status cpu_mul(TensorStorage *dst, const TensorStorage *a,
 Ten_Status cpu_div(TensorStorage *dst, const TensorStorage *a,
                    const TensorStorage *b, size_t numel);
 
-/* Matrix operations */
 Ten_Status cpu_matmul(TensorStorage *dst, const TensorStorage *a,
-                      const TensorStorage *b, size_t rows, size_t cols,
-                      size_t inner);
+                      const TensorStorage *b, size_t M, size_t K, size_t N);
 
 /* Scalar operations */
 Ten_Status cpu_add_scalar(TensorStorage *dst, const TensorStorage *src,

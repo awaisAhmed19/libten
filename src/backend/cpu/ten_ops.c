@@ -130,6 +130,61 @@ Ten_Status cpu_copy(void *dst, const void *src, size_t n_bytes,
   return status_ok();
 }
 
+static Ten_Status storage_bytes(size_t a, size_t b, size_t dsz, size_t *out) {
+  size_t n;
+  if (T_checked_mul_size(a, b, &n) != RNG_OK ||
+      T_checked_mul_size(n, dsz, out) != RNG_OK)
+    return status_error(TT_ERR_OVERFLOW, "matmul size overflow");
+  return status_ok();
+}
+Ten_Status cpu_matmul(TensorStorage *dst, const TensorStorage *a,
+                      const TensorStorage *b, size_t M, size_t K, size_t N) {
+  if (dst == NULL || a == NULL || b == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "matmul storage is NULL");
+
+  /* D015: no implicit promotion. All three dtypes must match. */
+  if (a->dtype != b->dtype || dst->dtype != a->dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "matmul requires identical dtypes");
+  if (!T_is_dtype_valid(a->dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported matmul dtype");
+
+  const size_t dsz = T_get_dtype_size(a->dtype);
+  size_t a_bytes, b_bytes, c_bytes;
+  Ten_Status s;
+  if ((s = storage_bytes(M, K, dsz, &a_bytes)).stype != TT_OK)
+    return s;
+  if ((s = storage_bytes(K, N, dsz, &b_bytes)).stype != TT_OK)
+    return s;
+  if ((s = storage_bytes(M, N, dsz, &c_bytes)).stype != TT_OK)
+    return s;
+
+  if (a->n_bytes < a_bytes || b->n_bytes < b_bytes || dst->n_bytes < c_bytes)
+    return status_error(TT_ERR_OUT_OF_RANGE, "matmul storage too small");
+
+  if (c_bytes == 0)
+    return status_ok(); /* M == 0 or N == 0 */
+
+  if (dst->data == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "matmul dst data is NULL");
+
+  if (K == 0) { /* empty sum: result is all zeros */
+    memset(dst->data, 0, c_bytes);
+    return status_ok();
+  }
+
+  if (a->data == NULL || b->data == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "matmul input data is NULL");
+
+  if (dst->data == a->data || dst->data == b->data)
+    return status_error(TT_ERR_ALIASING, "matmul dst aliases an input");
+
+  const matmul_fn fn = matmul_table[a->dtype];
+  if (fn == NULL)
+    return status_error(TT_ERR_UNSUPPORTED, "no matmul kernel for dtype");
+
+  return fn(dst->data, a->data, b->data, M, K, N);
+}
 Ten_Status cpu_add(TensorStorage *dst, const TensorStorage *a,
                    const TensorStorage *b, size_t numel) {
   return cpu_bin_contiguous(TEN_ADD, dst->data, dst->dtype, a->data, a->dtype,
@@ -154,58 +209,93 @@ Ten_Status cpu_div(TensorStorage *dst, const TensorStorage *a,
                             b->data, b->dtype, numel);
 }
 
-/* Matrix operations */
-Ten_Status cpu_matmul(TensorStorage *dst, const TensorStorage *a,
-                      const TensorStorage *b, size_t rows, size_t cols,
-                      size_t inner) {
+/* dst[k] = src[k] OP scalar. Same-dtype only; scalar is broadcast into a chunk
+ * buffer so the existing contiguous kernels (and their overflow/zero-divide
+ * checks) are reused. */
+static Ten_Status cpu_scalar_op(Ten_Ops op, TensorStorage *dst,
+                                const TensorStorage *src, size_t numel,
+                                Ten_Scalar scalar) {
+  if (dst == NULL || src == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "scalar op storage is NULL");
 
-  if (dst == NULL || a == NULL || b == NULL)
-    return status_error(TT_ERR_INVALID_ARG,
-                        "source or destination storage is NULL");
+  if ((unsigned)op >= (unsigned)TEN_OP_COUNT)
+    return status_error(TT_ERR_INVALID_ARG, "invalid scalar operation");
 
-  if (!T_is_dtype_valid(a->dtype) || !T_is_dtype_valid(b->dtype) ||
-      !T_is_dtype_valid(dst->dtype))
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported storage dtype");
+  const DataType dt = src->dtype;
 
-  if (rows < 0 || cols < 0 || inner < 0)
-    return status_error(TT_ERR_INVALID_ARG,
-                        "matrix dimensions cannot be negative");
+  if (!T_is_dtype_valid(dt))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported dtype");
 
-  // if (a->dtype != dtype || b->dtype != dtype)
-  //   return status_error(TT_ERR_DTYPE_MISMATCH,
-  //                       "input dtype does not match requested dtype");
-
-  const DataType out_dtype = promotion_table[a->dtype][b->dtype];
-
-  if (!T_is_dtype_valid(out_dtype) || T_get_dtype_size(out_dtype) == 0)
+  if (T_is_dtype_complex(dt))
     return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                        "unsupported promotion result");
+                        "scalar operations do not support complex dtypes");
 
-  if (dst->dtype != out_dtype)
+  /* D015: no implicit promotion. */
+  if (dst->dtype != dt || scalar.dtype != dt)
     return status_error(TT_ERR_DTYPE_MISMATCH,
-                        "destination dtype does not match promotion result");
+                        "dst, src and scalar must share one dtype");
 
-  if (rows == 0 || cols == 0)
+  const size_t dsz = T_get_dtype_size(dt);
+  size_t n_bytes = 0;
+
+  if (T_checked_mul_size(numel, dsz, &n_bytes) != RNG_OK)
+    return status_error(TT_ERR_OVERFLOW, "scalar op size overflow");
+
+  if (src->n_bytes < n_bytes || dst->n_bytes < n_bytes)
+    return status_error(TT_ERR_OUT_OF_RANGE, "scalar op storage too small");
+
+  if (numel == 0)
     return status_ok();
 
-  if (dst->data == NULL || a->data == NULL || b->data == NULL)
-    return status_error(TT_ERR_INVALID_STATE, "storage data is NULL");
+  if (dst->data == NULL || src->data == NULL)
+    return status_error(TT_ERR_INVALID_STATE, "scalar op data is NULL");
 
-  // CPU_BINARY_COMBINATIONS(DISPATCH_CPU_MATMUL)
+  const op_fn kernel = op_table[op][dt];
+  if (kernel == NULL)
+    return status_error(TT_ERR_UNSUPPORTED, "no kernel for operation / dtype");
 
-  return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                      "no CPU matmul kernel for dtype combination");
+  _Alignas(16) unsigned char scalar_buf[T_CHUNK_1024 * sizeof(uint64_t)];
+  const size_t chunk = numel < T_CHUNK_1024 ? numel : T_CHUNK_1024;
+
+  for (size_t k = 0; k < chunk; ++k)
+    memcpy(scalar_buf + k * dsz, &scalar.value, dsz);
+
+  unsigned char *po = (unsigned char *)dst->data;
+  const unsigned char *ps = (const unsigned char *)src->data;
+
+  for (size_t done = 0; done < numel;) {
+    size_t n = numel - done;
+    if (n > T_CHUNK_1024)
+      n = T_CHUNK_1024;
+
+    Ten_Status status = kernel(po, ps, scalar_buf, n);
+    if (status.stype != TT_OK)
+      return status;
+
+    po += n * dsz;
+    ps += n * dsz;
+    done += n;
+  }
+
+  return status_ok();
 }
 
-/* Scalar operations */
 Ten_Status cpu_add_scalar(TensorStorage *dst, const TensorStorage *src,
-                          size_t numel, Ten_Scalar scalar) {}
+                          size_t numel, Ten_Scalar scalar) {
+  return cpu_scalar_op(TEN_ADD, dst, src, numel, scalar);
+}
 
 Ten_Status cpu_sub_scalar(TensorStorage *dst, const TensorStorage *src,
-                          size_t numel, Ten_Scalar scalar) {}
+                          size_t numel, Ten_Scalar scalar) {
+  return cpu_scalar_op(TEN_SUB, dst, src, numel, scalar);
+}
 
 Ten_Status cpu_mul_scalar(TensorStorage *dst, const TensorStorage *src,
-                          size_t numel, Ten_Scalar scalar) {}
+                          size_t numel, Ten_Scalar scalar) {
+  return cpu_scalar_op(TEN_MUL, dst, src, numel, scalar);
+}
 
 Ten_Status cpu_div_scalar(TensorStorage *dst, const TensorStorage *src,
-                          size_t numel, Ten_Scalar scalar) {}
+                          size_t numel, Ten_Scalar scalar) {
+  return cpu_scalar_op(TEN_DIV, dst, src, numel, scalar);
+}

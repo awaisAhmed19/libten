@@ -2,8 +2,7 @@
 #include "ten/ten_types.h"
 #include <stdbool.h>
 #include <stddef.h>
-const double PI =
-    3.14159265358979323846264338327950288419716939937510582097494458734437321538295376117614603945866419742306;
+const double PI = 3.14159265358979323846;
 const enum DataType promotion_table[DTYPE_COUNT][DTYPE_COUNT] = {
     /*            I8    I16   I32   I64   U8    U16   U32   U64   F32   F64 C64
        C128 */

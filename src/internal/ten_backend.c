@@ -23,6 +23,10 @@ static const Ten_Backend cpu_backend = {
             .mul = cpu_mul,
             .div = cpu_div,
             .matmul = cpu_matmul,
+            .add_scalar = cpu_add_scalar,
+            .sub_scalar = cpu_sub_scalar,
+            .mul_scalar = cpu_mul_scalar,
+            .div_scalar = cpu_div_scalar,
         },
 };
 

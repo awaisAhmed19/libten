@@ -2,7 +2,6 @@
 #define TEN_TENSOR_BACKEND_H
 
 #include "ten/ten_tensor.h"
-#include <math.h>
 #define T_CHUNK_2048 2048u
 #define T_CHUNK_1024 1024u
 #define T_CHUNK_512 512u
@@ -24,12 +23,13 @@ typedef enum {
 
 typedef void (*cast_fn)(void *dst, const void *src, size_t n);
 typedef Ten_Status (*op_fn)(void *out, const void *a, const void *b, size_t n);
-
+typedef Ten_Status (*matmul_fn)(void *c, const void *a, const void *b, size_t M,
+                                size_t K, size_t N);
 #define INT_LIST(X)                                                            \
-  X(I8, int8_t, INT_MIN)                                                       \
-  X(I16, int16_t, INT_MIN)                                                     \
-  X(I32, int32_t, INT_MIN)                                                     \
-  X(I64, int64_t, INT_MIN)                                                     \
+  X(I8, int8_t, INT8_MIN)                                                      \
+  X(I16, int16_t, INT16_MIN)                                                   \
+  X(I32, int32_t, INT32_MIN)                                                   \
+  X(I64, int64_t, INT64_MIN)                                                   \
   X(U8, uint8_t, 0)                                                            \
   X(U16, uint16_t, 0)                                                          \
   X(U32, uint32_t, 0)                                                          \
@@ -75,14 +75,14 @@ typedef struct {
                     const TensorStorage *b, size_t numel);
   Ten_Status (*matmul)(TensorStorage *dst, const TensorStorage *a,
                        const TensorStorage *b, size_t M, size_t K, size_t N);
-  Ten_Status (*add_scalar)(Tensor *dst, const void *_scalar,
-                           const DataType type);
-  Ten_Status (*sub_scalar)(Tensor *dst, const void *_scalar,
-                           const DataType type);
-  Ten_Status (*mul_scalar)(Tensor *dst, const void *_scalar,
-                           const DataType type);
-  Ten_Status (*div_scalar)(Tensor *dst, const void *_scalar,
-                           const DataType type);
+  Ten_Status (*add_scalar)(TensorStorage *dst, const TensorStorage *src,
+                           size_t numel, Ten_Scalar scalar);
+  Ten_Status (*sub_scalar)(TensorStorage *dst, const TensorStorage *src,
+                           size_t numel, Ten_Scalar scalar);
+  Ten_Status (*mul_scalar)(TensorStorage *dst, const TensorStorage *src,
+                           size_t numel, Ten_Scalar scalar);
+  Ten_Status (*div_scalar)(TensorStorage *dst, const TensorStorage *src,
+                           size_t numel, Ten_Scalar scalar);
 } Ten_OpsBackend;
 
 typedef struct {
