@@ -5,6 +5,14 @@
 #include <stddef.h>
 #include <string.h>
 
+// The work here is to establish and verify:
+// 1. Contiguous input and output requirements.
+// 2. Storage capacity validation.
+// 3. Dtype compatibility.
+// 4. Correct aliasing behaviour.
+// 5. Integer overflow and division semantics.
+// 6. Empty tensor behaviour.
+// 7. Correct handling of every supported dtype.
 static Ten_Status cpu_bin_contiguous(Ten_Ops op, void *out, DataType o_dtype,
                                      const void *a, const DataType a_dtype,
                                      const void *b, const DataType b_dtype,
@@ -137,6 +145,7 @@ static Ten_Status storage_bytes(size_t a, size_t b, size_t dsz, size_t *out) {
     return status_error(TT_ERR_OVERFLOW, "matmul size overflow");
   return status_ok();
 }
+
 Ten_Status cpu_matmul(TensorStorage *dst, const TensorStorage *a,
                       const TensorStorage *b, size_t M, size_t K, size_t N) {
   if (dst == NULL || a == NULL || b == NULL)
@@ -185,6 +194,7 @@ Ten_Status cpu_matmul(TensorStorage *dst, const TensorStorage *a,
 
   return fn(dst->data, a->data, b->data, M, K, N);
 }
+
 Ten_Status cpu_add(TensorStorage *dst, const TensorStorage *a,
                    const TensorStorage *b, size_t numel) {
   return cpu_bin_contiguous(TEN_ADD, dst->data, dst->dtype, a->data, a->dtype,

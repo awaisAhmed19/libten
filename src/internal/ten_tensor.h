@@ -2,16 +2,22 @@
 #define TEN_TENSOR_INTERNAL_H
 
 #include "ten/ten_tensor.h"
+// TODO:u32 ref_count is not thread-safe. eventual
+// support for concurrent access, need to consider an atomic
+// reference count or explicitly document that reference
+// management is not thread-safe.
+
 typedef struct TensorStorage {
+
   u0 *data; /* may be NULL only when n_bytes == 0 */
   size_t n_bytes;
-  u32 ref_count; // TODO:u32 ref_count is not thread-safe. eventual
-                 // support for concurrent access, need to consider an atomic
-                 // reference count or explicitly document that reference
-                 // management is not thread-safe.
+  u32 ref_count;
+
   Device device;
   DataType dtype;
+
 } TensorStorage;
+
 extern bool T_allocate_shape(Tensor *t, const i64 *shape, i32 ranks);
 extern bool T_allocate_stride(Tensor *t);
 extern bool T_calculate_strides(i64 *strides, const i64 *shape, i32 rank);

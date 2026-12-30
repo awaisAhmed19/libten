@@ -1,14 +1,27 @@
+
 #include "./ten_ops.h"
+
 #include <cuda_runtime.h>
+
 #include <stdint.h>
 #include <string.h>
 
 #define TEN_CUDA_FILL_THREADS 256
 #define TEN_CUDA_FILL_MAX_BLOCKS 65535
+
+#define TEN_CUDA_THREADS 256
+
+/* ============================================================
+ * CUDA kernels
+ * ============================================================ */
+
+/*
+ * Generic byte-wise fill.
+ */
 __global__ void cuda_fill_kernel(unsigned char *dst, uint64_t scalar,
                                  size_t dtype_size, size_t numel) {
-
   size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
   size_t stride = (size_t)blockDim.x * gridDim.x;
 
   const unsigned char *scalar_bytes = (const unsigned char *)&scalar;
@@ -21,17 +34,263 @@ __global__ void cuda_fill_kernel(unsigned char *dst, uint64_t scalar,
   }
 }
 
+/*
+ * Generic numeric casting.
+ */
+template <typename DT, typename ST>
+__global__ void cuda_cast_kernel(DT *dst, const ST *src, size_t numel) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (index < numel)
+    dst[index] = static_cast<DT>(src[index]);
+}
+
+/* ============================================================
+ * Elementwise arithmetic kernels
+ * ============================================================ */
+
+template <typename T>
+__global__ void cuda_add_kernel(T *out, const T *a, const T *b, size_t numel) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (index < numel)
+    out[index] = a[index] + b[index];
+}
+
+template <typename T>
+__global__ void cuda_sub_kernel(T *out, const T *a, const T *b, size_t numel) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (index < numel)
+    out[index] = a[index] - b[index];
+}
+
+template <typename T>
+__global__ void cuda_mul_kernel(T *out, const T *a, const T *b, size_t numel) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (index < numel)
+    out[index] = a[index] * b[index];
+}
+
+template <typename T>
+__global__ void cuda_div_kernel(T *out, const T *a, const T *b, size_t numel) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (index < numel)
+    out[index] = a[index] / b[index];
+}
+
+/* ============================================================
+ * Matrix multiplication kernel
+ * ============================================================ */
+
+template <typename T>
+__global__ void cuda_matmul_kernel(T *out, const T *a, const T *b, size_t M,
+                                   size_t K, size_t N) {
+  size_t row = (size_t)blockIdx.y * blockDim.y + threadIdx.y;
+
+  size_t col = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (row < M && col < N) {
+    T sum = static_cast<T>(0);
+
+    for (size_t p = 0; p < K; ++p)
+      sum += a[row * K + p] * b[p * N + col];
+
+    out[row * N + col] = sum;
+  }
+}
+
+/* ============================================================
+ * Dispatch macros
+ * ============================================================ */
+
+/*
+ * Generates a typed elementwise kernel launch.
+ *
+ * OP becomes:
+ *   cuda_add_kernel
+ *   cuda_sub_kernel
+ *   cuda_mul_kernel
+ *   cuda_div_kernel
+ */
+#define CUDA_BIN_CASE(ENUM, TYPE, OP)                                          \
+  case ENUM: {                                                                 \
+    cuda_##OP##_kernel<TYPE><<<grid, block>>>(                                 \
+        static_cast<TYPE *>(out), static_cast<const TYPE *>(a),                \
+        static_cast<const TYPE *>(b), numel);                                  \
+    break;                                                                     \
+  }
+
+/*
+ * Generates a typed matrix multiplication launch.
+ */
+#define CUDA_MATMUL_CASE(ENUM, TYPE, UNUSED)                                   \
+  case ENUM: {                                                                 \
+    cuda_matmul_kernel<TYPE><<<grid, block>>>(                                 \
+        static_cast<TYPE *>(out), static_cast<const TYPE *>(a),                \
+        static_cast<const TYPE *>(b), M, K, N);                                \
+    break;                                                                     \
+  }
+
+/* ============================================================
+ * Elementwise dispatcher
+ * ============================================================ */
+
+static Ten_Status cuda_bin_contiguous(Ten_Ops op, void *out, DataType o_dtype,
+                                      const void *a, DataType a_dtype,
+                                      const void *b, DataType b_dtype,
+                                      size_t numel) {
+  if ((unsigned)op >= (unsigned)TEN_OP_COUNT)
+    return status_error(TT_ERR_INVALID_ARG, "Invalid binary operation");
+
+  if (!T_is_dtype_valid(a_dtype) || !T_is_dtype_valid(b_dtype) ||
+      !T_is_dtype_valid(o_dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "Unsupported datatype");
+
+  /*
+   * Inputs must already have been promoted and cast.
+   *
+   * This dispatcher operates on buffers containing the same
+   * dtype as the output.
+   */
+  if (a_dtype != o_dtype || b_dtype != o_dtype)
+    return status_error(
+        TT_ERR_DTYPE_MISMATCH,
+        "CUDA binary inputs must have the promoted output dtype");
+
+  if (promotion_table[a_dtype][b_dtype] != o_dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "Output dtype does not match promotion result");
+
+  if (numel == 0)
+    return status_ok();
+
+  if (out == NULL || a == NULL || b == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "NULL buffer in binary operation");
+
+  unsigned int block = TEN_CUDA_THREADS;
+
+  size_t required_blocks = 1 + (numel - 1) / block;
+
+  if (required_blocks > 2147483647ULL)
+    return status_error(TT_ERR_OUT_OF_RANGE,
+                        "CUDA grid dimension exceeds supported range");
+
+  unsigned int grid = (unsigned int)required_blocks;
+
+  switch (op) {
+
+  case TEN_ADD:
+    switch (o_dtype) {
+      CUDA_DTYPE_LIST(CUDA_BIN_CASE, add)
+
+    default:
+      return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                          "Unsupported dtype for CUDA addition");
+    }
+    break;
+
+  case TEN_SUB:
+    switch (o_dtype) {
+      CUDA_DTYPE_LIST(CUDA_BIN_CASE, sub)
+
+    default:
+      return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                          "Unsupported dtype for CUDA subtraction");
+    }
+    break;
+
+  case TEN_MUL:
+    switch (o_dtype) {
+      CUDA_DTYPE_LIST(CUDA_BIN_CASE, mul)
+
+    default:
+      return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                          "Unsupported dtype for CUDA multiplication");
+    }
+    break;
+
+  case TEN_DIV:
+    switch (o_dtype) {
+      CUDA_DTYPE_LIST(CUDA_BIN_CASE, div)
+
+    default:
+      return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                          "Unsupported dtype for CUDA division");
+    }
+    break;
+
+  default:
+    return status_error(TT_ERR_INVALID_ARG,
+                        "Unsupported elementwise operation");
+  }
+
+  cudaError_t err = cudaGetLastError();
+
+  if (err != cudaSuccess)
+    return status_error(TT_ERR_CUDA, cudaGetErrorString(err));
+
+  return status_ok();
+}
+
+/* ============================================================
+ * Matrix multiplication dispatcher
+ * ============================================================ */
+
+static Ten_Status cuda_matmul_contiguous(void *out, const void *a,
+                                         const void *b, DataType dtype,
+                                         size_t M, size_t K, size_t N) {
+  if (!T_is_dtype_valid(dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                        "Unsupported matrix multiplication dtype");
+
+  if (M == 0 || K == 0 || N == 0)
+    return status_ok();
+
+  if (out == NULL || a == NULL || b == NULL)
+    return status_error(TT_ERR_INVALID_ARG,
+                        "NULL buffer in matrix multiplication");
+
+  dim3 block(16, 16);
+
+  dim3 grid((unsigned int)((N - 1) / block.x + 1),
+            (unsigned int)((M - 1) / block.y + 1));
+
+  switch (dtype) {
+    CUDA_DTYPE_LIST(CUDA_MATMUL_CASE, unused)
+
+  default:
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                        "Unsupported dtype for CUDA matrix multiplication");
+  }
+
+  cudaError_t err = cudaGetLastError();
+
+  if (err != cudaSuccess)
+    return status_error(TT_ERR_CUDA, cudaGetErrorString(err));
+
+  return status_ok();
+}
+
+/* ============================================================
+ * Storage fill
+ * ============================================================ */
+
 extern "C" Ten_Status cuda_storage_fill(void *data, const void *host_scalar,
                                         DataType dtype, size_t numel) {
+  if (!T_is_dtype_valid(dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "Unsupported fill dtype");
 
   if (host_scalar == NULL || (numel > 0 && data == NULL))
-    return status_error(TT_ERR_INVALID_ARG, "invalid fill arguments");
+    return status_error(TT_ERR_INVALID_ARG, "Invalid fill arguments");
 
   size_t dtype_size = T_get_dtype_size(dtype);
 
   if (dtype_size == 0 || dtype_size > sizeof(uint64_t) ||
       T_is_dtype_complex(dtype))
-    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "unsupported fill dtype");
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "Unsupported fill dtype");
 
   if (numel == 0)
     return status_ok();
@@ -39,9 +298,12 @@ extern "C" Ten_Status cuda_storage_fill(void *data, const void *host_scalar,
   size_t total_bytes = 0;
 
   if (T_checked_mul_size(numel, dtype_size, &total_bytes) != RNG_OK)
-    return status_error(TT_ERR_OVERFLOW, "fill size overflow");
+    return status_error(TT_ERR_OVERFLOW, "Fill size overflow");
+
+  (void)total_bytes;
 
   uint64_t scalar = 0;
+
   memcpy(&scalar, host_scalar, dtype_size);
 
   size_t required_blocks = 1 + (numel - 1) / TEN_CUDA_FILL_THREADS;
@@ -52,13 +314,16 @@ extern "C" Ten_Status cuda_storage_fill(void *data, const void *host_scalar,
                          : required_blocks);
 
   cuda_fill_kernel<<<blocks, TEN_CUDA_FILL_THREADS>>>(
-      (unsigned char *)data, scalar, dtype_size, numel);
+      static_cast<unsigned char *>(data), scalar, dtype_size, numel);
 
   cudaError_t err = cudaGetLastError();
 
   if (err != cudaSuccess)
     return status_error(TT_ERR_CUDA, cudaGetErrorString(err));
 
+  /*
+   * Retained synchronous behaviour from the original implementation.
+   */
   err = cudaDeviceSynchronize();
 
   if (err != cudaSuccess)
@@ -66,8 +331,13 @@ extern "C" Ten_Status cuda_storage_fill(void *data, const void *host_scalar,
 
   return status_ok();
 }
-Ten_Status cuda_copy(void *dst, const void *src, size_t n_bytes,
-                     Ten_CopyKind kind) {
+
+/* ============================================================
+ * Memory copy
+ * ============================================================ */
+
+extern "C" Ten_Status cuda_copy(void *dst, const void *src, size_t n_bytes,
+                                Ten_CopyKind kind) {
   if (n_bytes == 0)
     return status_ok();
 
@@ -78,6 +348,7 @@ Ten_Status cuda_copy(void *dst, const void *src, size_t n_bytes,
   cudaMemcpyKind cuda_kind;
 
   switch (kind) {
+
   case TEN_COPY_HOST_TO_HOST:
     cuda_kind = cudaMemcpyHostToHost;
     break;
@@ -105,3 +376,10 @@ Ten_Status cuda_copy(void *dst, const void *src, size_t n_bytes,
 
   return status_ok();
 }
+
+/* ============================================================
+ * Macro cleanup
+ * ============================================================ */
+
+#undef CUDA_BIN_CASE
+#undef CUDA_MATMUL_CASE

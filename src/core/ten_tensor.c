@@ -44,6 +44,7 @@ bool T_get_numel(const i32 ranks, const i64 *shape, i64 *out) {
 static inline bool T_storage_is_host_accessible(const TensorStorage *storage) {
   return storage != NULL && storage->device.devtype == CPU;
 }
+
 Ten_Status T_validate_device(Device dev) {
   if (dev.id < 0)
     return status_error(TT_ERR_INVALID_ARG, "device id is negative");
@@ -65,6 +66,7 @@ Ten_Status T_validate_device(Device dev) {
 
   return status_ok();
 }
+
 bool T_is_shape_input_valid(const i64 *input_shape, i32 ranks) {
   if (!T_is_ranks_valid(ranks))
     return false;
@@ -81,6 +83,7 @@ bool T_is_shape_input_valid(const i64 *input_shape, i32 ranks) {
   i64 num_el;
   return T_get_numel(ranks, input_shape, &num_el);
 }
+
 i32 T_get_rank(const Tensor *t) {
   if (t == NULL) {
     fprintf(stderr, "ERR: invalid input tensor pointer to get rank");
