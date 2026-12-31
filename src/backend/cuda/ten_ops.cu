@@ -3,6 +3,8 @@
 
 #include <cuda_runtime.h>
 
+#include "internal/ten_tensor.h"
+#include "ten/ten_types.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -80,6 +82,41 @@ __global__ void cuda_div_kernel(T *out, const T *a, const T *b, size_t numel) {
   if (index < numel)
     out[index] = a[index] / b[index];
 }
+template <typename T>
+__global__ void cuda_add_scalar_kernel(T *out, const T *a, const T b,
+                                       size_t numel) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (index < numel)
+    out[index] = a[index] + b;
+}
+
+template <typename T>
+__global__ void cuda_sub_scalar_kernel(T *out, const T *a, const T b,
+                                       size_t numel) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (index < numel)
+    out[index] = a[index] - b;
+}
+
+template <typename T>
+__global__ void cuda_mul_scalar_kernel(T *out, const T *a, const T b,
+                                       size_t numel) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (index < numel)
+    out[index] = a[index] * b;
+}
+
+template <typename T>
+__global__ void cuda_div_scalar_kernel(T *out, const T *a, const T b,
+                                       size_t numel) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+
+  if (index < numel)
+    out[index] = a[index] / b;
+}
 
 /* ============================================================
  * Matrix multiplication kernel
@@ -115,6 +152,15 @@ __global__ void cuda_matmul_kernel(T *out, const T *a, const T *b, size_t M,
  *   cuda_mul_kernel
  *   cuda_div_kernel
  */
+#define CUDA_BIN_SCALAR_CASE(ENUM, TYPE, OP)                                   \
+  case ENUM: {                                                                 \
+    const TYPE scalar_value = scalar.value.TYPE;                               \
+    cuda_##OP##_scalar_kernel<TYPE><<<grid, block>>>(                          \
+        static_cast<TYPE *>(out), static_cast<const TYPE *>(src),              \
+        scalar_value, numel);                                                  \
+    break;                                                                     \
+  }
+
 #define CUDA_BIN_CASE(ENUM, TYPE, OP)                                          \
   case ENUM: {                                                                 \
     cuda_##OP##_kernel<TYPE><<<grid, block>>>(                                 \
@@ -134,14 +180,104 @@ __global__ void cuda_matmul_kernel(T *out, const T *a, const T *b, size_t M,
     break;                                                                     \
   }
 
-/* ============================================================
- * Elementwise dispatcher
- * ============================================================ */
+static Ten_Status cuda_bin_scalar_contiguous(Ten_Ops op, void *out,
+                                             DataType o_dtype, const void *src,
+                                             DataType s_dtype, size_t numel,
+                                             Ten_Scalar scalar) {
+
+  if ((unsigned)op >= (unsigned)TEN_OP_COUNT)
+    return status_error(TT_ERR_INVALID_ARG, "Invalid binary operation");
+
+  if (!T_is_dtype_valid(s_dtype) || !T_is_dtype_valid(o_dtype) ||
+      !T_is_dtype_valid(scalar.dtype))
+    return status_error(TT_ERR_DTYPE_UNSUPPORTED, "Unsupported datatype");
+
+  /*
+   * Source and scalar must already be promoted to output dtype.
+   */
+  if (s_dtype != o_dtype || scalar.dtype != o_dtype)
+    return status_error(
+        TT_ERR_DTYPE_MISMATCH,
+        "CUDA scalar inputs must have the promoted output dtype");
+
+  if (promotion_table[s_dtype][scalar.dtype] != o_dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "Output dtype does not match promotion result");
+
+  if (numel == 0)
+    return status_ok();
+
+  if (out == NULL || src == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "NULL buffer in scalar operation");
+
+  unsigned int block = TEN_CUDA_THREADS;
+
+  size_t required_blocks = 1 + (numel - 1) / block;
+
+  if (required_blocks > 2147483647ULL)
+    return status_error(TT_ERR_OUT_OF_RANGE,
+                        "CUDA grid dimension exceeds supported range");
+
+  unsigned int grid = (unsigned int)required_blocks;
+
+  switch (op) {
+  case TEN_ADD:
+    switch (o_dtype) {
+      CUDA_DTYPE_LIST_SCALAR_UNION_RESOLVER(CUDA_BIN_SCALAR_CASE, add)
+
+    default:
+      return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                          "Unsupported dtype for CUDA addition");
+    }
+    break;
+
+  case TEN_SUB:
+    switch (o_dtype) {
+      CUDA_DTYPE_LIST_SCALAR_UNION_RESOLVER(CUDA_BIN_SCALAR_CASE, sub)
+
+    default:
+      return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                          "Unsupported dtype for CUDA subtraction");
+    }
+    break;
+
+  case TEN_MUL:
+    switch (o_dtype) {
+      CUDA_DTYPE_LIST_SCALAR_UNION_RESOLVER(CUDA_BIN_SCALAR_CASE, mul)
+
+    default:
+      return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                          "Unsupported dtype for CUDA multiplication");
+    }
+    break;
+
+  case TEN_DIV:
+    switch (o_dtype) {
+      CUDA_DTYPE_LIST_SCALAR_UNION_RESOLVER(CUDA_BIN_SCALAR_CASE, div)
+
+    default:
+      return status_error(TT_ERR_DTYPE_UNSUPPORTED,
+                          "Unsupported dtype for CUDA division");
+    }
+    break;
+
+  default:
+    return status_error(TT_ERR_INVALID_ARG,
+                        "Unsupported elementwise operation");
+  }
+
+  cudaError_t err = cudaGetLastError();
+
+  if (err != cudaSuccess)
+    return status_error(TT_ERR_CUDA, cudaGetErrorString(err));
+
+  return status_ok();
+}
 
 static Ten_Status cuda_bin_contiguous(Ten_Ops op, void *out, DataType o_dtype,
                                       const void *a, DataType a_dtype,
                                       const void *b, DataType b_dtype,
-                                      size_t numel) {
+                                      size_t numel, bool is_scalar) {
   if ((unsigned)op >= (unsigned)TEN_OP_COUNT)
     return status_error(TT_ERR_INVALID_ARG, "Invalid binary operation");
 
@@ -183,6 +319,7 @@ static Ten_Status cuda_bin_contiguous(Ten_Ops op, void *out, DataType o_dtype,
   switch (op) {
 
   case TEN_ADD:
+
     switch (o_dtype) {
       CUDA_DTYPE_LIST(CUDA_BIN_CASE, add)
 
@@ -191,34 +328,36 @@ static Ten_Status cuda_bin_contiguous(Ten_Ops op, void *out, DataType o_dtype,
                           "Unsupported dtype for CUDA addition");
     }
     break;
-
   case TEN_SUB:
+
     switch (o_dtype) {
       CUDA_DTYPE_LIST(CUDA_BIN_CASE, sub)
 
     default:
       return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                          "Unsupported dtype for CUDA subtraction");
+                          "Unsupported dtype for CUDA addition");
     }
     break;
 
   case TEN_MUL:
+
     switch (o_dtype) {
       CUDA_DTYPE_LIST(CUDA_BIN_CASE, mul)
 
     default:
       return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                          "Unsupported dtype for CUDA multiplication");
+                          "Unsupported dtype for CUDA addition");
     }
     break;
 
   case TEN_DIV:
+
     switch (o_dtype) {
       CUDA_DTYPE_LIST(CUDA_BIN_CASE, div)
 
     default:
       return status_error(TT_ERR_DTYPE_UNSUPPORTED,
-                          "Unsupported dtype for CUDA division");
+                          "Unsupported dtype for CUDA addition");
     }
     break;
 
@@ -234,10 +373,6 @@ static Ten_Status cuda_bin_contiguous(Ten_Ops op, void *out, DataType o_dtype,
 
   return status_ok();
 }
-
-/* ============================================================
- * Matrix multiplication dispatcher
- * ============================================================ */
 
 static Ten_Status cuda_matmul_contiguous(void *out, const void *a,
                                          const void *b, DataType dtype,
@@ -273,10 +408,131 @@ static Ten_Status cuda_matmul_contiguous(void *out, const void *a,
 
   return status_ok();
 }
+extern "C" Ten_Status cuda_add(TensorStorage *dst, const TensorStorage *a,
+                               const TensorStorage *b, size_t numel) {
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
+  if (a == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src a pointer is null");
+  if (b == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src b pointer is null");
 
-/* ============================================================
- * Storage fill
- * ============================================================ */
+  return cuda_bin_contiguous(TEN_ADD, dst->data, dst->dtype, a->data, a->dtype,
+                             b->data, b->dtype, numel, false);
+}
+
+extern "C" Ten_Status cuda_sub(TensorStorage *dst, const TensorStorage *a,
+                               const TensorStorage *b, size_t numel) {
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
+  if (a == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src a pointer is null");
+  if (b == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src b pointer is null");
+
+  return cuda_bin_contiguous(TEN_SUB, dst->data, dst->dtype, a->data, a->dtype,
+                             b->data, b->dtype, numel, false);
+}
+
+extern "C" Ten_Status cuda_mul(TensorStorage *dst, const TensorStorage *a,
+                               const TensorStorage *b, size_t numel) {
+
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
+  if (a == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src a pointer is null");
+  if (b == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src b pointer is null");
+
+  return cuda_bin_contiguous(TEN_MUL, dst->data, dst->dtype, a->data, a->dtype,
+                             b->data, b->dtype, numel, false);
+}
+
+extern "C" Ten_Status cuda_div(TensorStorage *dst, const TensorStorage *a,
+                               const TensorStorage *b, size_t numel) {
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
+  if (a == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src a pointer is null");
+  if (b == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src b pointer is null");
+
+  return cuda_bin_contiguous(TEN_DIV, dst->data, dst->dtype, a->data, a->dtype,
+                             b->data, b->dtype, numel, false);
+}
+
+extern "C" Ten_Status cuda_matmul(TensorStorage *dst, const TensorStorage *a,
+                                  const TensorStorage *b, i64 rows, i64 cols,
+                                  i64 inner, DataType dtype) {
+
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
+  if (a == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src a pointer is null");
+  if (b == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src b pointer is null");
+
+  return cuda_matmul_contiguous(dst->data, a->data, b->data, dtype, rows, cols,
+                                inner);
+}
+
+/* Scalar operations */
+
+extern "C" Ten_Status cuda_add_scalar(TensorStorage *dst,
+                                      const TensorStorage *src, size_t numel,
+                                      Ten_Scalar scalar) {
+
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
+
+  if (src == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src pointer is null");
+
+  return cuda_bin_scalar_contiguous(TEN_ADD, dst->data, dst->dtype, src->data,
+                                    src->dtype, numel, scalar);
+}
+
+extern "C" Ten_Status cuda_sub_scalar(TensorStorage *dst,
+                                      const TensorStorage *src, size_t numel,
+                                      Ten_Scalar scalar) {
+
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
+
+  if (src == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src pointer is null");
+
+  return cuda_bin_scalar_contiguous(TEN_SUB, dst->data, dst->dtype, src->data,
+                                    src->dtype, numel, scalar);
+}
+
+extern "C" Ten_Status cuda_mul_scalar(TensorStorage *dst,
+                                      const TensorStorage *src, size_t numel,
+                                      Ten_Scalar scalar) {
+
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
+
+  if (src == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src pointer is null");
+
+  return cuda_bin_scalar_contiguous(TEN_MUL, dst->data, dst->dtype, src->data,
+                                    src->dtype, numel, scalar);
+}
+
+extern "C" Ten_Status cuda_div_scalar(TensorStorage *dst,
+                                      const TensorStorage *src, size_t numel,
+                                      Ten_Scalar scalar) {
+
+  if (dst == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
+
+  if (src == NULL)
+    return status_error(TT_ERR_INVALID_ARG, "cuda: src pointer is null");
+
+  return cuda_bin_scalar_contiguous(TEN_DIV, dst->data, dst->dtype, src->data,
+                                    src->dtype, numel, scalar);
+}
 
 extern "C" Ten_Status cuda_storage_fill(void *data, const void *host_scalar,
                                         DataType dtype, size_t numel) {
@@ -332,10 +588,6 @@ extern "C" Ten_Status cuda_storage_fill(void *data, const void *host_scalar,
   return status_ok();
 }
 
-/* ============================================================
- * Memory copy
- * ============================================================ */
-
 extern "C" Ten_Status cuda_copy(void *dst, const void *src, size_t n_bytes,
                                 Ten_CopyKind kind) {
   if (n_bytes == 0)
@@ -376,10 +628,6 @@ extern "C" Ten_Status cuda_copy(void *dst, const void *src, size_t n_bytes,
 
   return status_ok();
 }
-
-/* ============================================================
- * Macro cleanup
- * ============================================================ */
 
 #undef CUDA_BIN_CASE
 #undef CUDA_MATMUL_CASE

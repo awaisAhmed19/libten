@@ -28,6 +28,18 @@
   X(F32, float, __VA_ARGS__)                                                   \
   X(F64, double, __VA_ARGS__)
 
+#define CUDA_DTYPE_LIST_SCALAR_UNION_RESOLVER(X, ...)                          \
+  X(I8, i8, __VA_ARGS__)                                                       \
+  X(I16, i16, __VA_ARGS__)                                                     \
+  X(I32, i32, __VA_ARGS__)                                                     \
+  X(I64, i64, __VA_ARGS__)                                                     \
+  X(U8, u8, __VA_ARGS__)                                                       \
+  X(U16, u16, __VA_ARGS__)                                                     \
+  X(U32, u32, __VA_ARGS__)                                                     \
+  X(U64, u64, __VA_ARGS__)                                                     \
+  X(F32, f32, __VA_ARGS__)                                                     \
+  X(F64, f64, __VA_ARGS__)
+
 /*
  * CUDA backend interface.
  *
