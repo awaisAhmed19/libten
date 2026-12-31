@@ -63,8 +63,7 @@ Ten_Status cuda_div(TensorStorage *dst, const TensorStorage *a,
                     const TensorStorage *b, size_t numel);
 
 Ten_Status cuda_matmul(TensorStorage *dst, const TensorStorage *a,
-                       const TensorStorage *b, i64 rows, i64 cols, i64 inner,
-                       DataType dtype);
+                       const TensorStorage *b, size_t M, size_t K, size_t N);
 
 /* Scalar operations */
 

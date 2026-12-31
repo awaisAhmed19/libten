@@ -41,6 +41,15 @@ static const Ten_Backend cuda_backend = {
         {
             .fill = cuda_storage_fill,
             .copy = cuda_copy,
+            .add = cuda_add,
+            .sub = cuda_sub,
+            .mul = cuda_mul,
+            .div = cuda_div,
+            .matmul = cuda_matmul,
+            .add_scalar = cuda_add_scalar,
+            .sub_scalar = cuda_sub_scalar,
+            .mul_scalar = cuda_mul_scalar,
+            .div_scalar = cuda_div_scalar,
         },
 };
 #endif

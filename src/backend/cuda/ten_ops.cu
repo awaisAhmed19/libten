@@ -377,12 +377,22 @@ static Ten_Status cuda_bin_contiguous(Ten_Ops op, void *out, DataType o_dtype,
 static Ten_Status cuda_matmul_contiguous(void *out, const void *a,
                                          const void *b, DataType dtype,
                                          size_t M, size_t K, size_t N) {
-  if (!T_is_dtype_valid(dtype))
+  if (!T_is_dtype_valid(dtype) || T_is_dtype_complex(dtype))
     return status_error(TT_ERR_DTYPE_UNSUPPORTED,
                         "Unsupported matrix multiplication dtype");
 
-  if (M == 0 || K == 0 || N == 0)
+  if (M == 0 || N == 0)
     return status_ok();
+
+  if (K == 0) { /* empty sum: result is all zeros */
+    if (out == NULL)
+      return status_error(TT_ERR_INVALID_ARG,
+                          "NULL buffer in matrix multiplication");
+    cudaError_t zero_err = cudaMemset(out, 0, M * N * T_get_dtype_size(dtype));
+    if (zero_err != cudaSuccess)
+      return status_error(TT_ERR_CUDA, cudaGetErrorString(zero_err));
+    return status_ok();
+  }
 
   if (out == NULL || a == NULL || b == NULL)
     return status_error(TT_ERR_INVALID_ARG,
@@ -462,8 +472,8 @@ extern "C" Ten_Status cuda_div(TensorStorage *dst, const TensorStorage *a,
 }
 
 extern "C" Ten_Status cuda_matmul(TensorStorage *dst, const TensorStorage *a,
-                                  const TensorStorage *b, i64 rows, i64 cols,
-                                  i64 inner, DataType dtype) {
+                                  const TensorStorage *b, size_t M, size_t K,
+                                  size_t N) {
 
   if (dst == NULL)
     return status_error(TT_ERR_INVALID_ARG, "cuda: dst pointer is null");
@@ -471,9 +481,12 @@ extern "C" Ten_Status cuda_matmul(TensorStorage *dst, const TensorStorage *a,
     return status_error(TT_ERR_INVALID_ARG, "cuda: src a pointer is null");
   if (b == NULL)
     return status_error(TT_ERR_INVALID_ARG, "cuda: src b pointer is null");
+  if (a->dtype != dst->dtype || b->dtype != dst->dtype)
+    return status_error(TT_ERR_DTYPE_MISMATCH,
+                        "cuda: matmul requires identical dtypes");
 
-  return cuda_matmul_contiguous(dst->data, a->data, b->data, dtype, rows, cols,
-                                inner);
+  return cuda_matmul_contiguous(dst->data, a->data, b->data, dst->dtype, M, K,
+                                N);
 }
 
 /* Scalar operations */

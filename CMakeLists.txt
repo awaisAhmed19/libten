@@ -240,6 +240,10 @@ if(BUILD_TESTING)
 
     ten_add_cuda_test(cuda_memory cuda_memory_test.c)
     ten_add_cuda_test(cuda_copy cuda_copy_test.c)
+    ten_add_cuda_test(cuda_arithmetic cuda_arithmetic_test.c)
+    ten_add_cuda_test(cuda_scalar_arithmetic cuda_scalar_arithmetic_test.c)
+    ten_add_cuda_test(cuda_matmul cuda_matmul_test.c)
+    ten_add_cuda_test(cuda_dtype cuda_dtype_test.c)
     ten_add_cuda_test(materialize_cuda cuda_copy_test2.c)
     target_compile_definitions(ten_materialize_cuda_tests
                                PRIVATE TEN_TEST_CUDA_ONLY=1)

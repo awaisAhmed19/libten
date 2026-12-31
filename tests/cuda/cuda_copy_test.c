@@ -1,11 +1,44 @@
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "backend/cuda/ten_memory.h"
 #include "backend/cuda/ten_ops.h"
 
 #include "cuda_test_common.h"
+
+/* Round-trips `size` bytes through all four directions. */
+static int check_size(size_t size) {
+  int result = 0;
+  void *a = NULL, *b = NULL;
+  unsigned char *in = malloc(size), *out = malloc(size);
+
+  CUDA_TEST_CHECK(in != NULL && out != NULL);
+  for (size_t i = 0; i < size; ++i)
+    in[i] = (unsigned char)(i * 37 + 11);
+  CUDA_TEST_STATUS(cuda_allocate(&a, size), TT_OK);
+  CUDA_TEST_STATUS(cuda_allocate(&b, size), TT_OK);
+
+  memset(out, 0, size);
+  CUDA_TEST_STATUS(cuda_copy(out, in, size, TEN_COPY_HOST_TO_HOST), TT_OK);
+  CUDA_TEST_CHECK(memcmp(in, out, size) == 0);
+
+  memset(out, 0, size);
+  CUDA_TEST_STATUS(cuda_copy(a, in, size, TEN_COPY_HOST_TO_DEVICE), TT_OK);
+  CUDA_TEST_STATUS(cuda_copy(b, a, size, TEN_COPY_DEVICE_TO_DEVICE), TT_OK);
+  CUDA_TEST_STATUS(cuda_copy(out, b, size, TEN_COPY_DEVICE_TO_HOST), TT_OK);
+  CUDA_TEST_CHECK(memcmp(in, out, size) == 0);
+
+cleanup:
+  if (result)
+    fprintf(stderr, "  copy size %zu\n", size);
+  (void)cuda_deallocate(&a);
+  (void)cuda_deallocate(&b);
+  free(out);
+  free(in);
+  return result;
+}
 
 int main(void) {
   int device_status = ten_cuda_test_require_device();
@@ -70,6 +103,12 @@ int main(void) {
    */
   CUDA_TEST_STATUS(cuda_copy(NULL, NULL, 0, TEN_COPY_HOST_TO_DEVICE), TT_OK);
   CUDA_TEST_STATUS(cuda_copy(NULL, NULL, 0, (Ten_CopyKind)-1), TT_OK);
+
+  {
+    const size_t sizes[] = {1, sizeof(double), 64, 1027, (1u << 20) + 3};
+    for (size_t k = 0; k < sizeof(sizes) / sizeof(sizes[0]); ++k)
+      CUDA_TEST_CHECK(check_size(sizes[k]) == 0);
+  }
 
   puts("CUDA copy tests passed.");
 
